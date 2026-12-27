@@ -12,7 +12,7 @@ import { ImageGenError } from './engine.ts'
 import type { ImageGenerationRuntime, RuntimeChannel } from './generation-runtime.ts'
 import { detectImageMime } from './image-format.ts'
 import type { CanvasPresence } from './canvas-presence.ts'
-import type { CanvasAssetRef, CanvasDocument, CanvasNode, GeneratedImage, GenerationTask } from './protocol.ts'
+import type { CanvasAssetRef, CanvasDocument, CanvasNode, CanvasSkillCatalog, CanvasSkillDescriptor, CanvasSkillRunRequest, CanvasSkillTask, GeneratedImage, GenerationTask } from './protocol.ts'
 
 export interface AgentImageToolConfig {
   enabled: boolean
@@ -46,6 +46,34 @@ export interface AgentCanvasContext {
   canvas?: {
     readAsset: (file: string) => Promise<{ data: Buffer; mime: string } | undefined>
   }
+  /**
+   * Vision/canvas-skill seams backed by the host SkillRunner. They are
+   * optional so a host without a chat model still registers the generation
+   * tools and reports an actionable error from the vision tools.
+   */
+  skills?: {
+    reversePromptFromImages?: (request: {
+      images: Array<{ mime: string; data: Buffer }>
+      detail?: 'brief' | 'standard' | 'detailed'
+      output?: 'follow' | 'zh' | 'en'
+      instruction?: string
+      language?: string
+    }) => Promise<string>
+    describeImages?: (request: {
+      images: Array<{ mime: string; data: Buffer }>
+      instruction?: string
+      language?: string
+    }) => Promise<string>
+    list?: (language?: string) => Promise<CanvasSkillCatalog>
+    run?: (request: CanvasSkillRunRequest) => Promise<CanvasSkillTask>
+    task?: (id: string) => CanvasSkillTask | undefined
+    cancel?: (id: string) => Promise<boolean>
+  }
+}
+
+interface VisionImageInput {
+  mime: string
+  data: Buffer
 }
 
 interface CanvasNodeSummary {
@@ -173,6 +201,94 @@ const canvasViewSchema = {
     message: { type: 'string', required: true },
   },
 } as const
+
+const describeImageSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    description: { type: 'string', required: true },
+    image_count: { type: 'integer', required: true },
+    source: { type: 'string', required: true },
+    message: { type: 'string', required: true },
+  },
+} as const
+
+const reversePromptSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    prompt: { type: 'string', required: true },
+    image_count: { type: 'integer', required: true },
+    source: { type: 'string', required: true },
+    detail: { type: 'string', required: true },
+    output: { type: 'string', required: true },
+    message: { type: 'string', required: true },
+  },
+} as const
+
+const canvasSkillSummarySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', required: true },
+    name: { type: 'string', required: true },
+    description: { type: 'string', required: true },
+    tier: { type: 'string', required: true },
+    accepts: { type: 'array', required: true, items: { type: 'string' } },
+    output: { type: 'string', required: true },
+    when_to_use: { type: 'string' },
+    requires: { type: 'array', items: { type: 'string' } },
+    cost_hint: { type: 'string' },
+    params: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', required: true },
+          label: { type: 'string', required: true },
+          placeholder: { type: 'string' },
+        },
+      },
+    },
+  },
+} as const
+
+const canvasSkillsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    skills: { type: 'array', required: true, items: canvasSkillSummarySchema },
+    agent_available: { type: 'boolean', required: true },
+    registry_available: { type: 'boolean', required: true },
+    message: { type: 'string', required: true },
+  },
+} as const
+
+const canvasSkillRunSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    task_id: { type: 'string', required: true },
+    status: { type: 'string', required: true },
+    skill_id: { type: 'string', required: true },
+    label: { type: 'string', required: true },
+    output_text: { type: 'string' },
+    node_count: { type: 'integer', required: true },
+    connection_count: { type: 'integer', required: true },
+    warnings: { type: 'array', required: true, items: { type: 'string' } },
+    message: { type: 'string', required: true },
+    error: { type: 'string' },
+  },
+} as const
+
+/** Hard cap on images handed to one Agent vision call. */
+const MAX_AGENT_VISION_IMAGES = 6
+
+/** Text blocks rendered from one Agent vision tool result. */
+function visionText(value: { description?: string; prompt?: string }): Array<{ type: 'text'; text: string }> {
+  return [{ type: 'text', text: value.prompt ?? value.description ?? '' }]
+}
 
 /** Agent calls stay pending until the provider and history write settle. */
 const AGENT_GENERATION_TIMEOUT_MS = 300_000
@@ -500,6 +616,127 @@ async function canvasAssetAttachment(
   })
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Resolve up to six image inputs from Agent references or the open canvas. */
+async function collectVisionImages(
+  ctx: Context,
+  canvasContext: AgentCanvasContext,
+  options: { images?: AgentImageRef[]; source?: string },
+  signal: AbortSignal | undefined,
+): Promise<{ images: VisionImageInput[]; source: 'images' | 'canvas_selection' }> {
+  const refs = options.images ?? []
+  const wantsSelection = options.source === 'canvas_selection'
+  if (options.source !== undefined && options.source !== '' && !wantsSelection) {
+    throw new ImageGenError('source only accepts "canvas_selection". Omit it when passing images.', 'image-source-invalid')
+  }
+  if (wantsSelection && refs.length > 0) {
+    throw new ImageGenError('Pass images or set source to "canvas_selection", not both.', 'image-source-ambiguous')
+  }
+  if (wantsSelection) {
+    const snapshot = requireCanvasPresence(canvasContext)
+    const imageNodes = canvasSelectionNodes(snapshot).filter(node => imageAssetOf(node) !== undefined)
+    if (imageNodes.length === 0) {
+      throw new ImageGenError('No image node is selected on the canvas. Select one to six image nodes and try again.', 'canvas-selection-empty')
+    }
+    if (imageNodes.length > MAX_AGENT_VISION_IMAGES) {
+      throw new ImageGenError(`Select at most ${MAX_AGENT_VISION_IMAGES} image nodes, or pass fewer references in images.`, 'vision-too-many-images')
+    }
+    if (canvasContext.canvas === undefined) throw new ImageGenError('Canvas assets are unavailable on this host.', 'canvas-unavailable')
+    const images: VisionImageInput[] = []
+    for (const node of imageNodes) {
+      const asset = imageAssetOf(node)!
+      const found = await canvasContext.canvas.readAsset(asset.assetId)
+      if (found === undefined) throw new ImageGenError(`Canvas asset ${asset.assetId} no longer exists.`, 'canvas-asset-missing')
+      images.push({ mime: found.mime, data: found.data })
+    }
+    return { images, source: 'canvas_selection' }
+  }
+  if (refs.length === 0) {
+    throw new ImageGenError('Pass one to six image references in images, or set source to "canvas_selection".', 'image-source-missing')
+  }
+  if (refs.length > MAX_AGENT_VISION_IMAGES) {
+    throw new ImageGenError(`At most ${MAX_AGENT_VISION_IMAGES} images are accepted per call.`, 'vision-too-many-images')
+  }
+  const resolved = await Promise.all(refs.map(ref => ctx.attachments.readImage(restoreRef(ref), signal)))
+  const images: VisionImageInput[] = resolved.map(item => {
+    if (!item.ref.mediaType.startsWith('image/')) {
+      throw new ImageGenError('Every image reference must point to an image attachment.', 'image-not-image')
+    }
+    return { mime: item.ref.mediaType, data: Buffer.from(item.data) }
+  })
+  return { images, source: 'images' }
+}
+
+function parseSkillParams(value: unknown): Record<string, string> | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new ImageGenError('params must be a JSON object of string values, such as {"style":"formal"}.', 'invalid-skill-params')
+  }
+  const params: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'boolean') {
+      throw new ImageGenError(`Skill parameter "${key}" must be a string, number, or boolean.`, 'invalid-skill-params')
+    }
+    params[key] = String(item)
+  }
+  return params
+}
+
+async function waitForCanvasSkillTask(
+  skills: NonNullable<AgentCanvasContext['skills']>,
+  id: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<CanvasSkillTask> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (signal?.aborted) {
+      await skills.cancel?.(id).catch(() => false)
+      throw new ImageGenError('Canvas skill run was cancelled.', 'cancelled')
+    }
+    const task = skills.task?.(id)
+    if (task === undefined) throw new ImageGenError(`Canvas skill task ${id} was not found.`, 'skill-task-not-found')
+    if (task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') return task
+    if (Date.now() >= deadline) {
+      await skills.cancel?.(id).catch(() => false)
+      throw new ImageGenError('Timed out waiting for the canvas skill to finish. The run was cancelled.', 'skill-timeout')
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 400))
+  }
+}
+
+/** Concatenate text drafts a skill returned, without echoing binary nodes. */
+function canvasSkillOutputText(task: CanvasSkillTask): string | undefined {
+  const texts = (task.output?.nodes ?? [])
+    .map(node => typeof node.metadata?.text === 'string' ? node.metadata.text.trim() : '')
+    .filter(text => text !== '')
+  return texts.length === 0 ? undefined : texts.join('\n\n')
+}
+
+function canvasSkillSummary(skill: CanvasSkillDescriptor) {
+  return {
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    tier: skill.tier,
+    accepts: [...skill.accepts],
+    output: skill.output,
+    ...skill.whenToUse === undefined ? {} : { when_to_use: skill.whenToUse },
+    ...skill.requires === undefined ? {} : { requires: [...skill.requires] },
+    ...skill.costHint === undefined ? {} : { cost_hint: skill.costHint },
+    ...skill.params === undefined ? {} : {
+      params: skill.params.map(param => ({
+        id: param.id,
+        label: param.label,
+        ...param.placeholder === undefined ? {} : { placeholder: param.placeholder },
+      })),
+    },
+  }
+}
+
 /** Register the global Agent tools and unregister them with the plugin lifecycle. */
 export function registerAgentImageTools(
   ctx: Context,
@@ -733,6 +970,207 @@ export function registerAgentImageTools(
         const task = runtime.queue.cancel(args.task_id)
         if (task === undefined) throw new ImageGenError(`Image generation task ${args.task_id} was not found.`, 'task-not-found')
         return taskResult(task)
+      },
+    })),
+    ctx.tools.register(defineTool({
+      name: 'describe_image',
+      description: 'Describe one or more images concretely with the configured vision chat model. Pass image references returned by a completed generation, get_image_generation_task, or view_canvas; each reference must be passed unchanged. Alternatively set source to "canvas_selection" to describe the image node(s) the user selected on the infinite canvas. Returns a text description; it does not modify the canvas or generate images.',
+      parameters: {
+        images: {
+          type: 'array',
+          items: imageRefSchema,
+          description: 'One to six image references returned by a completed image tool call. Do not combine with source.',
+        },
+        source: {
+          type: 'string',
+          description: 'Set to "canvas_selection" to use the image node(s) currently selected on the infinite canvas. Do not combine with images.',
+        },
+        focus: { type: 'string', description: 'Optional extra focus, for example composition, colors, visible text, or defects.' },
+        language: { type: 'string', description: 'Language for the description: zh or en. Defaults to the plugin language.' },
+      },
+      output: {
+        schema: describeImageSchema,
+        render: (_args, value) => visionText(value),
+      },
+      async execute(args, exec) {
+        if (!resolve().enabled) throw new ImageGenError('AI image generation is disabled. Open Settings → Image settings and enable it.', 'plugin-disabled')
+        const skills = canvasContext.skills
+        if (skills?.describeImages === undefined) {
+          throw new ImageGenError('Vision chat is not available on this host. Open Settings → Image settings and configure a prompt model.', 'vision-unavailable')
+        }
+        const { images, source } = await collectVisionImages(ctx, canvasContext, { images: args.images, source: args.source }, exec.signal)
+        let description: string
+        try {
+          description = await skills.describeImages({ images, instruction: args.focus, language: args.language })
+        } catch (error) {
+          throw new ImageGenError(errorMessage(error), 'vision-failed')
+        }
+        return {
+          description,
+          image_count: images.length,
+          source,
+          message: `Described ${images.length} image(s) from ${source === 'canvas_selection' ? 'the selected canvas image node(s)' : 'the supplied image references'}.`,
+        }
+      },
+    })),
+    ctx.tools.register(defineTool({
+      name: 'reverse_prompt',
+      description: 'Reverse-engineer a reusable image-generation prompt from one or more images with the configured vision chat model. Use this when the user wants to recreate, restyle, or understand an existing picture. Pass image references returned by completed image tools, or set source to "canvas_selection" for the image node(s) selected on the infinite canvas. Returns a prompt string; it does not modify the canvas or generate images.',
+      parameters: {
+        images: {
+          type: 'array',
+          items: imageRefSchema,
+          description: 'One to six image references returned by a completed image tool call. Do not combine with source.',
+        },
+        source: {
+          type: 'string',
+          description: 'Set to "canvas_selection" to use the image node(s) currently selected on the infinite canvas. Do not combine with images.',
+        },
+        detail: { type: 'string', description: 'Brief, standard, or detailed. Defaults to standard.' },
+        output: { type: 'string', description: 'Prompt language: follow, zh, or en. Defaults to follow (the plugin language).' },
+        instruction: { type: 'string', description: 'Optional focus or constraints for the reverse-engineered prompt.' },
+        language: { type: 'string', description: 'UI language for errors and defaults: zh or en. Defaults to the plugin language.' },
+      },
+      output: {
+        schema: reversePromptSchema,
+        render: (_args, value) => visionText(value),
+      },
+      async execute(args, exec) {
+        if (!resolve().enabled) throw new ImageGenError('AI image generation is disabled. Open Settings → Image settings and enable it.', 'plugin-disabled')
+        const skills = canvasContext.skills
+        if (skills?.reversePromptFromImages === undefined) {
+          throw new ImageGenError('Vision chat is not available on this host. Open Settings → Image settings and configure a prompt model.', 'vision-unavailable')
+        }
+        const { images, source } = await collectVisionImages(ctx, canvasContext, { images: args.images, source: args.source }, exec.signal)
+        const detail = args.detail === 'brief' || args.detail === 'detailed' ? args.detail : 'standard'
+        const output = args.output === 'zh' || args.output === 'en' ? args.output : 'follow'
+        let prompt: string
+        try {
+          prompt = await skills.reversePromptFromImages({
+            images,
+            detail,
+            output,
+            instruction: args.instruction,
+            language: args.language,
+          })
+        } catch (error) {
+          throw new ImageGenError(errorMessage(error), 'vision-failed')
+        }
+        return {
+          prompt,
+          image_count: images.length,
+          source,
+          detail,
+          output,
+          message: `Wrote a ${detail} prompt in ${output === 'follow' ? 'the UI language' : output === 'zh' ? 'Chinese' : 'English'} from ${images.length} image(s).`,
+        }
+      },
+    })),
+    ctx.tools.register(defineTool({
+      name: 'list_canvas_skills',
+      description: 'List the canvas skills available on the infinite canvas (built-in skills such as describe, reverse prompt, polish, translate as well as installed host skills). Returns each skill id, accepted node types, output kind, tier, cost hint, and parameter hints. Call this before run_canvas_skill so you use a valid skill_id and params.',
+      parameters: {
+        language: { type: 'string', description: 'Optional UI language: zh or en. Defaults to the plugin language.' },
+      },
+      output: {
+        schema: canvasSkillsSchema,
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      async execute(args) {
+        if (!resolve().enabled) throw new ImageGenError('AI image generation is disabled. Open Settings → Image settings and enable it.', 'plugin-disabled')
+        const skills = canvasContext.skills
+        if (skills?.list === undefined) {
+          throw new ImageGenError('Canvas skills are not available on this host.', 'canvas-skills-unavailable')
+        }
+        let catalog: CanvasSkillCatalog
+        try {
+          catalog = await skills.list(args.language)
+        } catch (error) {
+          throw new ImageGenError(errorMessage(error), 'canvas-skills-list-failed')
+        }
+        return {
+          skills: catalog.skills.map(canvasSkillSummary),
+          agent_available: catalog.agentAvailable,
+          registry_available: catalog.registryAvailable,
+          message: `Found ${catalog.skills.length} canvas skill(s).${catalog.reason === undefined || catalog.reason === '' ? '' : ` ${catalog.reason}`}`,
+        }
+      },
+    })),
+    ctx.tools.register(defineTool({
+      name: 'run_canvas_skill',
+      description: 'Run a canvas skill on nodes of an open infinite canvas and wait for its result. The host runner produces drafts and returns text results here in output_text; it does NOT write drafts into the open canvas, because the browser is the only canvas writer. If the user wants the output inserted into the canvas, relay the result or ask them to run the same skill from the canvas picker. Use list_canvas_skills first to discover skill ids, params, and accepted node types.',
+      parameters: {
+        canvas_id: { type: 'string', description: 'Canvas id to run on. Defaults to the currently open canvas.' },
+        node_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Node ids to feed the skill. Defaults to the currently selected canvas nodes.',
+        },
+        skill_id: { type: 'string', required: true, description: 'Skill id returned by list_canvas_skills.' },
+        instruction: { type: 'string', description: 'Optional free-form instruction (for custom polish, extra requirements, and similar).' },
+        params: { type: 'json', description: 'Optional skill parameters object, for example {"style":"formal"} or {"detail":"detailed"}.' },
+        language: { type: 'string', description: 'Optional UI language: zh or en. Defaults to the plugin language.' },
+      },
+      output: {
+        schema: canvasSkillRunSchema,
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      timeoutMs: 640_000,
+      async execute(args, exec) {
+        if (!resolve().enabled) throw new ImageGenError('AI image generation is disabled. Open Settings → Image settings and enable it.', 'plugin-disabled')
+        const skills = canvasContext.skills
+        if (skills?.run === undefined || skills.list === undefined || skills.task === undefined) {
+          throw new ImageGenError('Canvas skills are not available on this host.', 'canvas-skills-unavailable')
+        }
+        let canvasId = (args.canvas_id ?? '').trim()
+        let nodeIds = (args.node_ids ?? []).map(id => id.trim()).filter(id => id !== '')
+        if (canvasId === '' || nodeIds.length === 0) {
+          const snapshot = requireCanvasPresence(canvasContext)
+          if (canvasId === '') canvasId = snapshot.document.id
+          if (nodeIds.length === 0) nodeIds = [...snapshot.selectedIds]
+          if (nodeIds.length === 0) {
+            throw new ImageGenError('No canvas node is selected. Select one or more nodes on the canvas, or pass node_ids explicitly.', 'canvas-selection-empty')
+          }
+        }
+        const params = parseSkillParams(args.params)
+        const instruction = (args.instruction ?? '').trim()
+        const request: CanvasSkillRunRequest = {
+          canvasId,
+          skillId: args.skill_id.trim(),
+          nodeIds,
+          ...instruction === '' ? {} : { instruction },
+          ...params === undefined || Object.keys(params).length === 0 ? {} : { params },
+          ...args.language === undefined || args.language === '' ? {} : { language: args.language },
+        }
+        let task: CanvasSkillTask
+        try {
+          task = await skills.run(request)
+        } catch (error) {
+          throw new ImageGenError(errorMessage(error), 'canvas-skill-run-failed')
+        }
+        if (task.status === 'queued' || task.status === 'running') {
+          task = await waitForCanvasSkillTask(skills, task.id, exec.signal, 600_000)
+        }
+        const outputText = canvasSkillOutputText(task)
+        const message = task.status === 'completed'
+          ? `Canvas skill completed. ${outputText === undefined ? 'It returned no text draft (it may output image/file nodes).' : 'The text result is in output_text.'} The open canvas was not modified because the browser is the only canvas writer. If the user wants the result inserted into the canvas, ask them to run the skill from the canvas picker.`
+          : task.status === 'failed'
+            ? `Canvas skill failed${task.error === undefined || task.error === '' ? '.' : `: ${task.error}`} The open canvas was not modified.`
+            : task.status === 'cancelled'
+              ? 'Canvas skill was cancelled. The open canvas was not modified.'
+              : 'Canvas skill is still running.'
+        return {
+          task_id: task.id,
+          status: task.status,
+          skill_id: task.skillId,
+          label: task.label,
+          ...outputText === undefined ? {} : { output_text: outputText },
+          node_count: task.output?.nodes.length ?? 0,
+          connection_count: task.output?.connections.length ?? 0,
+          warnings: task.output?.warnings ?? [],
+          ...task.error === undefined || task.error === '' ? {} : { error: task.error },
+          message,
+        }
       },
     })),
   ]

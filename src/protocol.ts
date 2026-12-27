@@ -140,6 +140,36 @@ export const CONVERSATION_IMAGE_API = '/api/dsh-imagegen/conversation-image' as 
  */
 export const USAGE_API = '/api/dsh-imagegen/usage' as const
 
+/** Host-computed usage counters (runs and generated images), plus monthly totals. */
+export interface UsageCounters {
+  byChannel: Record<string, Record<string, number>>
+  totals: Record<string, number>
+  imagesByChannel: Record<string, Record<string, number>>
+  imageTotals: Record<string, number>
+  /** Per local month (YYYY-MM): generation runs and generated images by alias. */
+  months: Record<string, { totals: Record<string, number>; images: Record<string, number> }>
+}
+
+/** Trash (soft-deleted history + gallery entries) route family. */
+export const TRASH_API = {
+  list: '/api/dsh-imagegen/trash/list',
+  restore: '/api/dsh-imagegen/trash/restore',
+  purge: '/api/dsh-imagegen/trash/purge',
+  empty: '/api/dsh-imagegen/trash/empty',
+} as const
+
+export type TrashKind = 'history' | 'gallery'
+
+export interface TrashedEntry {
+  kind: TrashKind
+  deletedAt: number
+  item: HistoryEntry
+}
+
+export interface TrashContents {
+  entries: TrashedEntry[]
+}
+
 /** Host-resident generation queue endpoints. */
 export const TASK_API = {
   submit: '/api/dsh-imagegen/tasks/submit',
@@ -1440,4 +1470,3 @@ export interface HistoryEntryInput extends EcommerceTaskMeta, IterationMeta {
   comparisonModels?: string[]
   canvas?: CanvasTaskMeta
 }
-

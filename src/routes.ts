@@ -25,12 +25,12 @@ import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, po
 import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { normalizeImageModels } from './image-models.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
-import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCategory, deleteHistoryCategory, listHistory, listHistoryCategories, readHistoryImage, readHistoryThumb, removeHistory, removeHistoryMany, renameHistoryCategory, renameHistoryTitle, saveHistoryThumb } from './history-store.ts'
+import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCategory, deleteHistoryCategory, emptyHistoryTrash, listHistory, listHistoryCategories, listHistoryTrash, purgeHistory, readHistoryImage, readHistoryThumb, removeHistory, removeHistoryMany, renameHistoryCategory, renameHistoryTitle, restoreHistory, saveHistoryThumb } from './history-store.ts'
 import { sanitizeRefName } from './ref-name.ts'
 import type { CanvasPresence } from './canvas-presence.ts'
 import { imageDataRoot } from './image-storage-path.ts'
-import { appendGallery, clearGallery, GalleryFolderError, listGallery, listGalleryContents, readGalleryImage, readGalleryThumb, removeGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryTags } from './gallery-store.ts'
-import type { GalleryContents, GalleryFolderAction, GalleryPlacement } from './protocol.ts'
+import { appendGallery, clearGallery, emptyGalleryTrash, GalleryFolderError, listGallery, listGalleryContents, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryThumb, removeGallery, restoreGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryTags } from './gallery-store.ts'
+import type { GalleryContents, GalleryFolderAction, GalleryPlacement, TrashedEntry } from './protocol.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
 import { buildFilePreview } from './file-preview.ts'
 import { listTemplates, readTemplateImage, refreshTemplates, sampleTemplates } from './templates-store.ts'
@@ -39,7 +39,7 @@ import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -147,6 +147,10 @@ export interface ImageGenRoutesDeps {
     deleteCategory?: (id: string) => Promise<{ categories: HistoryCategory[]; entries: HistoryEntry[] }>
     assignCategory?: (ids: string[], categoryId: string | null) => Promise<HistoryEntry[]>
     renameTitle?: (ids: string[], title: string) => Promise<HistoryEntry[]>
+    listTrash?: () => Promise<TrashedEntry[]>
+    restoreTrash?: (ids: readonly string[]) => Promise<HistoryEntry[]>
+    purgeTrash?: (ids: readonly string[]) => Promise<TrashedEntry[]>
+    emptyTrash?: () => Promise<void>
     readImage: (file: string) => Promise<{ data: Buffer; mime: string } | undefined>
     readThumb?: (file: string) => Promise<Buffer | undefined>
     saveThumb?: (file: string, dataUrl: string) => Promise<string | undefined>
@@ -160,6 +164,10 @@ export interface ImageGenRoutesDeps {
     clear: () => Promise<HistoryEntry[]>
     updateTags?: (id: string, tags: string[]) => Promise<HistoryEntry[]>
     updateFolders?: (request: GalleryFolderAction) => Promise<GalleryContents>
+    listTrash?: () => Promise<TrashedEntry[]>
+    restoreTrash?: (ids: readonly string[]) => Promise<HistoryEntry[]>
+    purgeTrash?: (ids: readonly string[]) => Promise<TrashedEntry[]>
+    emptyTrash?: () => Promise<void>
     readImage: (file: string) => Promise<{ data: Buffer; mime: string } | undefined>
     readThumb?: (file: string) => Promise<Buffer | undefined>
     saveThumb?: (file: string, dataUrl: string) => Promise<string | undefined>
@@ -621,6 +629,10 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     deleteCategory: deleteHistoryCategory,
     assignCategory: assignHistoryCategory,
     renameTitle: renameHistoryTitle,
+    listTrash: listHistoryTrash,
+    restoreTrash: restoreHistory,
+    purgeTrash: purgeHistory,
+    emptyTrash: emptyHistoryTrash,
     readImage: readHistoryImage,
     readThumb: readHistoryThumb,
     saveThumb: saveHistoryThumb,
@@ -639,10 +651,28 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     clear: clearGallery,
     updateTags: updateGalleryTags,
     updateFolders: updateGalleryFolders,
+    listTrash: listGalleryTrash,
+    restoreTrash: restoreGallery,
+    purgeTrash: purgeGallery,
+    emptyTrash: emptyGalleryTrash,
     readImage: readGalleryImage,
     readThumb: readGalleryThumb,
     saveThumb: saveGalleryThumb,
   }
+  const historyTrash = {
+    list: history.listTrash ?? listHistoryTrash,
+    restore: history.restoreTrash ?? restoreHistory,
+    purge: history.purgeTrash ?? purgeHistory,
+    empty: history.emptyTrash ?? emptyHistoryTrash,
+  }
+  const galleryTrash = {
+    list: gallery.listTrash ?? listGalleryTrash,
+    restore: gallery.restoreTrash ?? restoreGallery,
+    purge: gallery.purgeTrash ?? purgeGallery,
+    empty: gallery.emptyTrash ?? emptyGalleryTrash,
+  }
+  const listTrash = async (): Promise<TrashedEntry[]> =>
+    [...await historyTrash.list(), ...await galleryTrash.list()].sort((a, b) => b.deletedAt - a.deletedAt)
   const canvas = deps.canvas ?? canvasStore
   const templates = deps.templates ?? {
     list: listTemplates,
@@ -890,14 +920,25 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           // byChannel[channelId | 'name:<name>' | ''] → { alias: count }.
           const byChannel: Record<string, Record<string, number>> = {}
           const totals: Record<string, number> = {}
+          const imagesByChannel: Record<string, Record<string, number>> = {}
+          const imageTotals: Record<string, number> = {}
+          const months: Record<string, { totals: Record<string, number>; images: Record<string, number> }> = {}
           for (const entry of entries) {
             const channelKey = entry.channelId !== undefined ? entry.channelId : (entry.channel !== undefined ? `name:${entry.channel}` : '')
             const alias = entry.model
             const bucket = byChannel[channelKey] ?? (byChannel[channelKey] = {})
             bucket[alias] = (bucket[alias] ?? 0) + 1
             totals[alias] = (totals[alias] ?? 0) + 1
+            const imageBucket = imagesByChannel[channelKey] ?? (imagesByChannel[channelKey] = {})
+            imageBucket[alias] = (imageBucket[alias] ?? 0) + entry.images.length
+            imageTotals[alias] = (imageTotals[alias] ?? 0) + entry.images.length
+            const when = new Date(entry.createdAt)
+            const monthKey = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, '0')}`
+            const month = months[monthKey] ?? (months[monthKey] = { totals: {}, images: {} })
+            month.totals[alias] = (month.totals[alias] ?? 0) + 1
+            month.images[alias] = (month.images[alias] ?? 0) + entry.images.length
           }
-          writeJson(res, 200, { ok: true, usage: { byChannel, totals } })
+          writeJson(res, 200, { ok: true, usage: { byChannel, totals, imagesByChannel, imageTotals, months } })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'usage-failed', message: messageOf(error) })
         }
@@ -1578,6 +1619,88 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, entries: await gallery.clear() })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ---------------------------------------------------------- trash list
+    {
+      kind: 'exact',
+      path: TRASH_API.list,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        try {
+          writeJson(res, 200, { ok: true, entries: await listTrash() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'trash-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ------------------------------------------------------- trash restore
+    {
+      kind: 'exact',
+      path: TRASH_API.restore,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const kind = body?.kind === 'history' || body?.kind === 'gallery' ? body.kind : undefined
+        const ids = body !== undefined && Array.isArray(body.ids)
+          ? [...new Set(body.ids.filter((value): value is string => typeof value === 'string' && value !== ''))]
+          : []
+        if (kind === undefined || ids.length === 0) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'trash kind and ids are required' })
+          return
+        }
+        const backend = kind === 'history' ? historyTrash : galleryTrash
+        try {
+          const restored = await backend.restore(ids)
+          writeJson(res, 200, { ok: true, restored, entries: await listTrash() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'trash-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // --------------------------------------------------------- trash purge
+    {
+      kind: 'exact',
+      path: TRASH_API.purge,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const kind = body?.kind === 'history' || body?.kind === 'gallery' ? body.kind : undefined
+        const ids = body !== undefined && Array.isArray(body.ids)
+          ? [...new Set(body.ids.filter((value): value is string => typeof value === 'string' && value !== ''))]
+          : []
+        if (kind === undefined || ids.length === 0) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'trash kind and ids are required' })
+          return
+        }
+        const backend = kind === 'history' ? historyTrash : galleryTrash
+        try {
+          await backend.purge(ids)
+          writeJson(res, 200, { ok: true, entries: await listTrash() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'trash-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // --------------------------------------------------------- trash empty
+    {
+      kind: 'exact',
+      path: TRASH_API.empty,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const kind = body?.kind === 'history' || body?.kind === 'gallery' ? body.kind : undefined
+        if (kind === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'trash kind is required' })
+          return
+        }
+        const backend = kind === 'history' ? historyTrash : galleryTrash
+        try {
+          await backend.empty()
+          writeJson(res, 200, { ok: true, entries: await listTrash() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'trash-failed', message: messageOf(error) })
         }
       },
     },

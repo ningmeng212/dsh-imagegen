@@ -3,7 +3,7 @@ import test from 'node:test'
 import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { appendHistory, listHistory, readHistoryImage, readHistoryThumb, saveHistoryThumb, removeHistory, removeHistoryMany, clearHistory } from '../src/history-store.ts'
+import { appendHistory, listHistory, readHistoryImage, readHistoryThumb, saveHistoryThumb, removeHistory, removeHistoryMany, clearHistory, purgeHistory, emptyHistoryTrash } from '../src/history-store.ts'
 import { refNameForIndex, sanitizeRefName, splitRefNames, REF_NAME_MAX_CHARS } from '../src/ref-name.ts'
 import { setImageDataRoot } from '../src/image-storage-path.ts'
 import { registerEditImageCommand, latestSessionImage } from '../src/edit-image-command.ts'
@@ -44,10 +44,14 @@ test('history persists lazy references, exact parent image and a shared branch r
     assert.ok(!JSON.stringify(index).includes(png), 'index stores filenames only')
     assert.equal((await readHistoryImage('../index.json')), undefined)
     await removeHistory('second')
-    assert.equal(await readHistoryImage(file), undefined)
+    assert.ok(await readHistoryImage(file), 'the image stays readable until the trash is purged')
     assert.equal((await listHistory())[0].threadId, 'root', 'deleting an ancestor keeps recorded provenance')
+    await purgeHistory(['second'])
+    assert.equal(await readHistoryImage(file), undefined)
     await clearHistory()
     assert.deepEqual(await listHistory(), [])
+    await emptyHistoryTrash()
+    assert.equal(await readHistoryImage(file), undefined)
   } finally { setImageDataRoot(undefined); await rm(root, { recursive: true, force: true }) }
 })
 
@@ -77,9 +81,12 @@ test('concurrent history writes retain entries and image files beyond the former
     await appendHistory({ ...entry, id: 'new-0' })
     assert.equal((await listHistory()).length, 56, 'retrying the same entry is idempotent')
     await removeHistory('root')
+    assert.ok(await readHistoryImage('root-0.png'), 'trash keeps the original image')
+    assert.ok(await readHistoryImage('refs/root-ref-0.png'), 'trash keeps reference images')
+    assert.equal((await listHistory()).length, 55)
+    await purgeHistory(['root'])
     assert.equal(await readHistoryImage('root-0.png'), undefined)
     assert.equal(await readHistoryImage('refs/root-ref-0.png'), undefined)
-    assert.equal((await listHistory()).length, 55)
   } finally { setImageDataRoot(undefined); await rm(root, { recursive: true, force: true }) }
 })
 
@@ -92,9 +99,12 @@ test('batch removal deletes several history entries and their files in one write
     await appendHistory({ ...entry, id: 'batch-c', mode: 'edit', refs: [image] })
     const remaining = await removeHistoryMany(['batch-a', 'batch-c', 'batch-a'])
     assert.deepEqual(remaining.map(item => item.id), ['batch-b'])
+    assert.ok(await readHistoryImage('refs/batch-a-ref-0.png'), 'batch removal keeps files for restore')
+    assert.ok(await readHistoryImage('refs/batch-c-ref-0.png'), 'batch removal keeps files for restore')
+    assert.equal((await listHistory()).length, 1)
+    await purgeHistory(['batch-a', 'batch-c'])
     assert.equal(await readHistoryImage('refs/batch-a-ref-0.png'), undefined)
     assert.equal(await readHistoryImage('refs/batch-c-ref-0.png'), undefined)
-    assert.equal((await listHistory()).length, 1)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -204,9 +214,14 @@ test('history thumbnails cache small JPEGs and are cleaned up with their entries
     assert.equal((await readHistoryImage('root-0.png')).data.toString('base64'), png)
     assert.equal((await listHistory())[0].images[0].thumbUrl, '/api/dsh-imagegen/history/thumb/root-0.jpg')
     await removeHistory('root')
+    assert.ok(await readHistoryThumb('root-0.jpg'), 'the thumbnail stays cached for restore')
+    await purgeHistory(['root'])
     assert.equal(await readHistoryThumb('root-0.jpg'), undefined)
+    await appendHistory(entry)
     await saveHistoryThumb('root-0.png', dataUrl)
     await clearHistory()
+    assert.ok(await readHistoryThumb('root-0.jpg'), 'clear keeps thumbnails until the trash is emptied')
+    await emptyHistoryTrash()
     assert.equal(await readHistoryThumb('root-0.jpg'), undefined)
   } finally { setImageDataRoot(undefined); await rm(root, { recursive: true, force: true }) }
 })

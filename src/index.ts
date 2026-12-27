@@ -1301,6 +1301,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
       const disposeTools = registerAgentImageTools(tctx, runtime, resolveAgentConfig, {
         presence: canvasPresence,
         canvas: canvasStore,
+        skills: skillRunner,
       })
       const disposeCommand = registerEditImageCommand(tctx, runtime, resolveAgentConfig, {
         get: sessionId => pendingConversationImages.get(sessionId),

@@ -221,7 +221,7 @@ const NODE_GAP = 96
 const STACK_GAP = 48
 
 /** One resolved reference image for prompt reverse-engineering. */
-interface ReverseImage { mime: string; data: Buffer }
+export interface ReverseImage { mime: string; data: Buffer }
 
 /** How long the reverse-engineered prompt should be, per language. */
 const REVERSE_DETAIL_HINT: Record<'brief' | 'standard' | 'detailed', { zh: string; en: string }> = {
@@ -1031,6 +1031,73 @@ export class SkillRunner {
     const prompt = answer.trim().replace(/^```[a-z]*\n?|```$/g, '').trim()
     if (prompt === '') throw new Error(english ? 'the model returned an empty prompt' : '模型没有返回提示词')
     return prompt
+  }
+
+  /**
+   * Vision helpers exposed to host-side callers (the Agent tools) so they read
+   * the same prompt contracts as the studio and canvas actions. The images are
+   * already-resolved bytes; this method does no canvas I/O.
+   */
+  async reversePromptFromImages(request: {
+    images: ReverseImage[]
+    detail?: 'brief' | 'standard' | 'detailed'
+    output?: 'follow' | 'zh' | 'en'
+    instruction?: string
+    language?: string
+  }): Promise<string> {
+    const t = this.translate(request.language)
+    const chat = this.backend.chat
+    if (chat === undefined) throw new Error(t('canvas.skills.noChat'))
+    if (this.options.chatReady?.() === false) throw new Error(t('prompt.reverse.needModel'))
+    if (request.images.length === 0) throw new Error(t('canvas.skills.needImage'))
+    if (request.images.length > MAX_VISION_IMAGES) throw new Error(t('canvas.skills.tooManyImages', { count: MAX_VISION_IMAGES }))
+    for (const image of request.images) {
+      if (!baseMime(image.mime).startsWith('image/')) throw new Error(t('canvas.skills.needImage'))
+    }
+    return await this.reverseFromImages({
+      chat,
+      images: request.images.map(image => ({ mime: baseMime(image.mime), data: image.data })),
+      detail: request.detail ?? 'standard',
+      output: request.output ?? 'follow',
+      instruction: request.instruction,
+      language: request.language,
+    })
+  }
+
+  /** Describe one or more resolved images with the same vision contract the
+   *  canvas description skill uses. */
+  async describeImages(request: {
+    images: ReverseImage[]
+    instruction?: string
+    language?: string
+  }): Promise<string> {
+    const t = this.translate(request.language)
+    const chat = this.backend.chat
+    if (chat === undefined) throw new Error(t('canvas.skills.noChat'))
+    if (this.options.chatReady?.() === false) throw new Error(t('prompt.reverse.needModel'))
+    if (request.images.length === 0) throw new Error(t('canvas.skills.needImage'))
+    if (request.images.length > MAX_VISION_IMAGES) throw new Error(t('canvas.skills.tooManyImages', { count: MAX_VISION_IMAGES }))
+    const language = request.language ?? currentSkillLanguage()
+    const english = !(language.startsWith('zh') || language === '')
+    const images = request.images.map(image => ({ mime: baseMime(image.mime), data: image.data }))
+    for (const image of images) {
+      if (!image.mime.startsWith('image/')) throw new Error(t('canvas.skills.needImage'))
+    }
+    const parts: SkillChatPart[] = [{
+      type: 'text',
+      text: english
+        ? `Describe ${images.length === 1 ? 'this image' : `these ${images.length} images`} concretely.`
+        : `请具体描述这 ${images.length} 张图片。`,
+    }]
+    for (const image of images) {
+      parts.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data.toString('base64')}` } })
+    }
+    const extra = (request.instruction ?? '').trim()
+    if (extra !== '') parts.push({ type: 'text', text: english ? `Extra focus: ${extra}` : `重点关注：${extra}` })
+    const answer = await chat.complete({ system: describeSystem(language), content: parts, temperature: 0.3 })
+    const text = answer.trim()
+    if (text === '') throw new Error(english ? 'the model returned an empty description' : '模型没有返回描述')
+    return text
   }
 
   private async runBuiltinPolish(

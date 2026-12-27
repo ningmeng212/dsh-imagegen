@@ -13,15 +13,16 @@ import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, MAX_EDIT_REFERENC
 import { randomUUID } from 'node:crypto'
 import { pickImageMetadata } from './image-metadata.ts'
 import path from 'node:path'
-import { HISTORY_API, HISTORY_CATEGORY_MAX_DEPTH, type GenerateMode, type HistoryCategory, type HistoryEntry, type HistoryEntryInput } from './protocol.ts'
+import { HISTORY_API, HISTORY_CATEGORY_MAX_DEPTH, type GenerateMode, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TrashedEntry } from './protocol.ts'
 import { sanitizeRefName } from './ref-name.ts'
-import { clearThumbnails, readThumbnail, removeThumbnail, thumbnailFileOf, writeThumbnail } from './image-thumbnails.ts'
+import { readThumbnail, removeThumbnail, thumbnailFileOf, writeThumbnail } from './image-thumbnails.ts'
 import { notifyImageSaved } from './storage-sync.ts'
 import { imageDataRoot } from './image-storage-path.ts'
 
 function imagesDir(root: string): string { return path.join(root, 'images') }
 function refsDir(root: string): string { return path.join(root, 'refs') }
 function categoriesFile(root: string): string { return path.join(root, 'categories.json') }
+function trashFile(root: string): string { return path.join(root, 'trash.json') }
 
 // History mutations read and replace one shared index. Serialize them so
 // overlapping requests cannot each read an old index and lose the other's row.
@@ -82,6 +83,16 @@ interface StoredEntry {
 /** The index.json shape. */
 interface IndexFile {
   entries: StoredEntry[]
+}
+
+/** One soft-deleted history entry. Its files stay in place until purge. */
+interface TrashRecord {
+  deletedAt: number
+  entry: StoredEntry
+}
+
+interface TrashFile {
+  entries: TrashRecord[]
 }
 
 /** The categories.json shape. */
@@ -168,6 +179,58 @@ async function writeIndex(root: string, entries: StoredEntry[]): Promise<void> {
     throw error
   }
   indexMemo.delete(root)
+}
+
+/** Read the trash; a corrupt trash file is an error rather than silently empty. */
+async function readTrash(root: string): Promise<TrashRecord[]> {
+  let raw: string
+  try {
+    raw = await fs.readFile(trashFile(root), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const invalidTrash = 'History trash is invalid (trash.json). Existing trash was preserved.'
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch (error) { throw new Error(invalidTrash, { cause: error }) }
+  const entries = (parsed as Partial<TrashFile> | null)?.entries
+  if (!Array.isArray(entries) || !entries.every(record => record !== null && typeof record === 'object'
+    && typeof (record as TrashRecord).deletedAt === 'number'
+    && isStoredEntry((record as TrashRecord).entry))) throw new Error(invalidTrash)
+  return entries
+}
+
+/** Persist the trash atomically. */
+async function writeTrash(root: string, entries: TrashRecord[]): Promise<void> {
+  await fs.mkdir(root, { recursive: true })
+  const payload: TrashFile = { entries }
+  const file = trashFile(root)
+  const tmp = `${file}.tmp-${process.pid}`
+  try {
+    await fs.writeFile(tmp, JSON.stringify(payload), 'utf8')
+    await fs.rename(tmp, file)
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+/** Move entries into the trash (replacing any stale trash copy of the same id). */
+async function archiveEntries(root: string, entries: StoredEntry[]): Promise<void> {
+  if (entries.length === 0) return
+  const ids = new Set(entries.map(entry => entry.id))
+  const trash = await readTrash(root)
+  const deletedAt = Date.now()
+  const next: TrashRecord[] = [
+    ...entries.map(entry => ({ deletedAt, entry })),
+    ...trash.filter(record => !ids.has(record.entry.id)),
+  ]
+  await writeTrash(root, next)
+}
+
+/** Map trash records onto the wire shape. */
+function trashToWire(records: TrashRecord[]): TrashedEntry[] {
+  return records.map(record => ({ kind: 'history', deletedAt: record.deletedAt, item: toWire(record.entry) }))
 }
 
 /** Treat only a missing categories file as empty; never replace a failed read. */
@@ -567,7 +630,7 @@ export async function appendHistory(input: HistoryEntryInput): Promise<HistoryEn
   })
 }
 
-/** Remove one entry (and its image files). */
+/** Move one entry to the trash (files stay until purge). */
 export async function removeHistory(id: string): Promise<HistoryEntry[]> {
   const root = imageDataRoot()
   return mutateHistory(async () => {
@@ -575,13 +638,13 @@ export async function removeHistory(id: string): Promise<HistoryEntry[]> {
     const targets = previous.filter(entry => entry.id === id)
     if (targets.length === 0) return previous.map(toWire)
     const kept = previous.filter(entry => entry.id !== id)
+    await archiveEntries(root, targets)
     await writeIndex(root, kept)
-    for (const target of targets) await removeEntryFiles(root, target)
     return kept.map(toWire)
   })
 }
 
-/** Remove several entries in one index write (batch delete). */
+/** Move several entries to the trash in one write (batch delete). */
 export async function removeHistoryMany(ids: readonly string[]): Promise<HistoryEntry[]> {
   const root = imageDataRoot()
   const targetIds = new Set(ids.filter(id => typeof id === 'string' && id !== ''))
@@ -591,21 +654,67 @@ export async function removeHistoryMany(ids: readonly string[]): Promise<History
     const targets = previous.filter(entry => targetIds.has(entry.id))
     if (targets.length === 0) return previous.map(toWire)
     const kept = previous.filter(entry => !targetIds.has(entry.id))
+    await archiveEntries(root, targets)
     await writeIndex(root, kept)
-    for (const target of targets) await removeEntryFiles(root, target)
     return kept.map(toWire)
   })
 }
 
-/** Remove every entry (and all image files). */
+/** Move every entry to the trash. */
 export async function clearHistory(): Promise<HistoryEntry[]> {
   const root = imageDataRoot()
   return mutateHistory(async () => {
     const previous = await readIndex(root)
+    await archiveEntries(root, previous)
     await writeIndex(root, [])
-    for (const entry of previous) await removeEntryFiles(root, entry)
-    await clearThumbnails(root)
     return []
+  })
+}
+
+/** List soft-deleted history entries, newest deletion first. */
+export async function listHistoryTrash(): Promise<TrashedEntry[]> {
+  const root = imageDataRoot()
+  return mutateHistory(async () => trashToWire(await readTrash(root)))
+}
+
+/** Restore trashed entries; a copy already active is simply removed from trash. */
+export async function restoreHistory(ids: readonly string[]): Promise<HistoryEntry[]> {
+  const root = imageDataRoot()
+  const targetIds = new Set(ids.filter(id => typeof id === 'string' && id !== ''))
+  return mutateHistory(async () => {
+    const active = await readIndex(root)
+    const activeIds = new Set(active.map(entry => entry.id))
+    const trash = await readTrash(root)
+    const restored = trash.filter(record => targetIds.has(record.entry.id) && !activeIds.has(record.entry.id)).map(record => record.entry)
+    const remaining = trash.filter(record => !targetIds.has(record.entry.id))
+    const next = [...restored, ...active].sort((a, b) => b.createdAt - a.createdAt)
+    await writeIndex(root, next)
+    await writeTrash(root, remaining)
+    return next.map(toWire)
+  })
+}
+
+/** Permanently delete trashed entries and their files. */
+export async function purgeHistory(ids: readonly string[]): Promise<TrashedEntry[]> {
+  const root = imageDataRoot()
+  const targetIds = new Set(ids.filter(id => typeof id === 'string' && id !== ''))
+  return mutateHistory(async () => {
+    const trash = await readTrash(root)
+    const selected = trash.filter(record => targetIds.has(record.entry.id))
+    const remaining = trash.filter(record => !targetIds.has(record.entry.id))
+    await writeTrash(root, remaining)
+    for (const record of selected) await removeEntryFiles(root, record.entry)
+    return trashToWire(remaining)
+  })
+}
+
+/** Permanently empty the history trash. */
+export async function emptyHistoryTrash(): Promise<void> {
+  const root = imageDataRoot()
+  return mutateHistory(async () => {
+    const trash = await readTrash(root)
+    await writeTrash(root, [])
+    for (const record of trash) await removeEntryFiles(root, record.entry)
   })
 }
 

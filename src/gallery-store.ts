@@ -12,15 +12,16 @@ import { promises as fs } from 'node:fs'
 import { pickImageMetadata } from './image-metadata.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { GALLERY_API, GALLERY_FOLDER_NAME_LIMIT, type GalleryContents, type GalleryFolder, type GalleryFolderAction, type GalleryPlacement, type GenerateMode, type HistoryEntry, type HistoryEntryInput } from './protocol.ts'
+import { GALLERY_API, GALLERY_FOLDER_NAME_LIMIT, type GalleryContents, type GalleryFolder, type GalleryFolderAction, type GalleryPlacement, type GenerateMode, type HistoryEntry, type HistoryEntryInput, type TrashedEntry } from './protocol.ts'
 import { sanitizeRefName } from './ref-name.ts'
-import { clearThumbnails, readThumbnail, removeThumbnail, thumbnailFileOf, writeThumbnail } from './image-thumbnails.ts'
+import { readThumbnail, removeThumbnail, thumbnailFileOf, writeThumbnail } from './image-thumbnails.ts'
 import { notifyImageSaved } from './storage-sync.ts'
 import { imageDataRoot } from './image-storage-path.ts'
 
 function galleryDir(): string { return path.join(imageDataRoot(), 'gallery') }
 function indexPath(): string { return path.join(galleryDir(), 'index.json') }
 function imagesDir(): string { return path.join(galleryDir(), 'images') }
+function trashPath(): string { return path.join(galleryDir(), 'trash.json') }
 
 /** One gallery entry carries the same wire shape as a history entry. */
 export interface GalleryAppendResult {
@@ -94,6 +95,16 @@ interface StoredEntry {
 interface IndexFile {
   entries: StoredEntry[]
   folders: GalleryFolder[]
+}
+
+/** One soft-deleted gallery entry. Its files stay in place until purge. */
+interface TrashRecord {
+  deletedAt: number
+  entry: StoredEntry
+}
+
+interface TrashFile {
+  entries: TrashRecord[]
 }
 
 /** File extension for a MIME type (image file names). */
@@ -224,6 +235,58 @@ async function writeIndex(index: IndexFile): Promise<void> {
     await fs.rm(tmp, { force: true }).catch(() => {})
     throw error
   }
+}
+
+/** Read the trash; a corrupt trash file is an error rather than silently empty. */
+async function readTrash(): Promise<TrashRecord[]> {
+  let raw: string
+  try {
+    raw = await fs.readFile(trashPath(), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const invalidTrash = 'Gallery trash is invalid (trash.json). Existing trash was preserved.'
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch (error) { throw new Error(invalidTrash, { cause: error }) }
+  const entries = (parsed as Partial<TrashFile> | null)?.entries
+  if (!Array.isArray(entries) || !entries.every(record => record !== null && typeof record === 'object'
+    && typeof (record as TrashRecord).deletedAt === 'number'
+    && isStoredEntry((record as TrashRecord).entry))) throw new Error(invalidTrash)
+  return entries
+}
+
+/** Persist the trash atomically. */
+async function writeTrash(entries: TrashRecord[]): Promise<void> {
+  await ensureDirs()
+  const payload: TrashFile = { entries }
+  const file = trashPath()
+  const tmp = `${file}.tmp-${process.pid}`
+  try {
+    await fs.writeFile(tmp, JSON.stringify(payload), 'utf8')
+    await fs.rename(tmp, file)
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+/** Move entries into the trash (replacing any stale trash copy of the same id). */
+async function archiveEntries(entries: StoredEntry[]): Promise<void> {
+  if (entries.length === 0) return
+  const ids = new Set(entries.map(entry => entry.id))
+  const trash = await readTrash()
+  const deletedAt = Date.now()
+  const next: TrashRecord[] = [
+    ...entries.map(entry => ({ deletedAt, entry })),
+    ...trash.filter(record => !ids.has(record.entry.id)),
+  ]
+  await writeTrash(next)
+}
+
+/** Map trash records onto the wire shape. */
+function trashToWire(records: TrashRecord[]): TrashedEntry[] {
+  return records.map(record => ({ kind: 'gallery', deletedAt: record.deletedAt, item: toWire(record.entry) }))
 }
 
 function isStoredFolder(value: unknown): value is GalleryFolder {
@@ -404,14 +467,14 @@ export async function appendGallery(input: HistoryEntryInput, placement?: Galler
   })
 }
 
-/** Remove one entry (and its image files). */
+/** Move one entry to the trash (files stay until purge). */
 export async function removeGallery(id: string): Promise<HistoryEntry[]> {
   return mutateGallery(async () => {
     const index = await readIndex()
     const target = index.entries.find(entry => entry.id === id)
     index.entries = index.entries.filter(entry => entry.id !== id)
+    if (target !== undefined) await archiveEntries([target])
     await writeIndex(index)
-    if (target !== undefined) await removeImageFiles(target.images)
     return index.entries.map(toWire)
   })
 }
@@ -459,14 +522,56 @@ export async function updateGalleryFolders(request: GalleryFolderAction): Promis
   })
 }
 
-/** Remove every entry (and all image files). */
+/** Move every entry to the trash. */
 export async function clearGallery(): Promise<HistoryEntry[]> {
   return mutateGallery(async () => {
     const { entries, folders } = await readIndex()
+    await archiveEntries(entries)
     await writeIndex({ entries: [], folders })
-    for (const entry of entries) await removeImageFiles(entry.images)
-    await clearThumbnails(galleryDir())
     return []
+  })
+}
+
+/** List soft-deleted gallery entries, newest deletion first. */
+export async function listGalleryTrash(): Promise<TrashedEntry[]> {
+  return mutateGallery(async () => trashToWire(await readTrash()))
+}
+
+/** Restore trashed entries; a copy already active is simply removed from trash. */
+export async function restoreGallery(ids: readonly string[]): Promise<HistoryEntry[]> {
+  const targetIds = new Set(ids.filter(id => typeof id === 'string' && id !== ''))
+  return mutateGallery(async () => {
+    const index = await readIndex()
+    const activeIds = new Set(index.entries.map(entry => entry.id))
+    const trash = await readTrash()
+    const restored = trash.filter(record => targetIds.has(record.entry.id) && !activeIds.has(record.entry.id)).map(record => record.entry)
+    const remaining = trash.filter(record => !targetIds.has(record.entry.id))
+    const next = { entries: [...restored, ...index.entries].sort((a, b) => b.createdAt - a.createdAt), folders: index.folders }
+    await writeIndex(next)
+    await writeTrash(remaining)
+    return next.entries.map(toWire)
+  })
+}
+
+/** Permanently delete trashed entries and their files. */
+export async function purgeGallery(ids: readonly string[]): Promise<TrashedEntry[]> {
+  const targetIds = new Set(ids.filter(id => typeof id === 'string' && id !== ''))
+  return mutateGallery(async () => {
+    const trash = await readTrash()
+    const selected = trash.filter(record => targetIds.has(record.entry.id))
+    const remaining = trash.filter(record => !targetIds.has(record.entry.id))
+    await writeTrash(remaining)
+    for (const record of selected) await removeImageFiles(record.entry.images)
+    return trashToWire(remaining)
+  })
+}
+
+/** Permanently empty the gallery trash. */
+export async function emptyGalleryTrash(): Promise<void> {
+  return mutateGallery(async () => {
+    const trash = await readTrash()
+    await writeTrash([])
+    for (const record of trash) await removeImageFiles(record.entry.images)
   })
 }
 

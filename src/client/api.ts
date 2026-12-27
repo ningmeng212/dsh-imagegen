@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, PROMPT_ENHANCE_API, REVERSE_PROMPT_API, STORAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, UPDATE_API, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type UpdateInfo } from '../protocol.ts'
+import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, PROMPT_ENHANCE_API, REVERSE_PROMPT_API, STORAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
 import { activeImageGenLanguage } from './helpers.ts'
@@ -359,6 +359,51 @@ export class ImageGenApi {
   async galleryClear(): Promise<HistoryEntry[]> {
     const response = await fetch(GALLERY_API.clear, { method: 'POST' })
     const body = await readEnvelope<{ ok: true; entries: HistoryEntry[] }>(response)
+    return body.entries
+  }
+
+  /** Host-computed run/image counters for the usage + cost panel. */
+  async usage(): Promise<UsageCounters> {
+    const body = await readEnvelope<{ ok: true; usage: UsageCounters }>(await fetch(USAGE_API, { method: 'POST' }))
+    return body.usage
+  }
+
+  /** List soft-deleted history and gallery entries, newest deletion first. */
+  async trashList(): Promise<TrashedEntry[]> {
+    const body = await readEnvelope<{ ok: true; entries: TrashedEntry[] }>(await fetch(TRASH_API.list, { method: 'POST' }))
+    return body.entries
+  }
+
+  /** Restore trashed entries; returns the restored active rows and remaining trash. */
+  async trashRestore(kind: TrashKind, ids: readonly string[]): Promise<{ restored: HistoryEntry[]; entries: TrashedEntry[] }> {
+    const response = await fetch(TRASH_API.restore, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind, ids }),
+    })
+    const body = await readEnvelope<{ ok: true; restored: HistoryEntry[]; entries: TrashedEntry[] }>(response)
+    return { restored: body.restored, entries: body.entries }
+  }
+
+  /** Permanently delete trashed entries; returns the remaining trash. */
+  async trashPurge(kind: TrashKind, ids: readonly string[]): Promise<TrashedEntry[]> {
+    const response = await fetch(TRASH_API.purge, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind, ids }),
+    })
+    const body = await readEnvelope<{ ok: true; entries: TrashedEntry[] }>(response)
+    return body.entries
+  }
+
+  /** Permanently empty one kind of trash; returns the remaining trash. */
+  async trashEmpty(kind: TrashKind): Promise<TrashedEntry[]> {
+    const response = await fetch(TRASH_API.empty, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind }),
+    })
+    const body = await readEnvelope<{ ok: true; entries: TrashedEntry[] }>(response)
     return body.entries
   }
 

@@ -106,7 +106,10 @@ export class GenerationTaskQueue {
    * slow upstream can no longer hold back unrelated generations. */
   private drain(): void {
     while (this.running < Math.max(1, this.concurrency)) {
-      const task = this.tasks.find(item => item.status === 'queued')
+      // The task array is newest-submission-first for the UI; start the
+      // oldest queued submission first so a single worker preserves FIFO
+      // completion order instead of starving earlier requests.
+      const task = this.tasks.findLast(item => item.status === 'queued')
       if (task === undefined) return
       this.running += 1
       void this.runTask(task).finally(() => {

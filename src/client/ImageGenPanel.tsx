@@ -20,7 +20,7 @@ import { readHistorySelection, writeHistorySelection } from './history-selection
 import { newStudioRun, orderedStudioChoices, readStudioRuns, replaceStudioSlot, slotsForTask, studioRetryRequest, studioTaskIds, writeStudioRuns, type StudioRun, type StudioRuns, type StudioSlot } from './studio-state.ts'
 import { MaskEditor } from './MaskEditor.tsx'
 import { createPortal } from 'react-dom'
-import { ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Button, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -73,6 +73,9 @@ import { useConversationImageAttachment } from './use-conversation-image-attachm
 import { ConversationSessionPicker } from './ConversationSessionPicker.tsx'
 import { Select } from './Select.tsx'
 import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
+import { UsageCostDialog } from './UsageCostDialog.tsx'
+import { TrashDialog } from './TrashDialog.tsx'
+import { completionNotifyPermission, readCompletionNotifyPreference, requestCompletionNotifyPermission, showCompletionNotification, writeCompletionNotifyPreference } from './notify.ts'
 import { ResultSheet } from './ResultSheet.tsx'
 import { downloadImage, downloadUrl } from './result-board.ts'
 import css from './panel.module.css'
@@ -821,6 +824,9 @@ export function ImageGenPanel(props: {
   const shareConfigured = useSecretSet(scope, 'shareImgBBKey')
   const [shareImage, setShareImage] = useState<GeneratedImage | null>(null)
   const [statsOpen, setStatsOpen] = useState(false)
+  const [costOpen, setCostOpen] = useState(false)
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [notifyEnabled, setNotifyEnabled] = useState(readCompletionNotifyPreference)
   const channelKeySet = (config?.channels ?? []).some(channel => scope.getSecretSetSnapshot(`channelSecrets.${channel.id}`))
   const apiKeySet = (config?.channels ?? []).length > 0 ? channelKeySet : legacyKeySet
   const [subscriptionStates, setSubscriptionStates] = useState<Record<SubscriptionProvider, SubscriptionChannelState>>(INITIAL_SUBSCRIPTION_STATES)
@@ -1202,6 +1208,7 @@ export function ImageGenPanel(props: {
   const taskPollStartedAtRef = useRef(Date.now())
   const observedTaskIdsRef = useRef<Set<string>>(new Set())
   const submittedTaskIdsRef = useRef<Set<string>>(new Set())
+  const notifiedTaskIdsRef = useRef<Set<string>>(new Set())
   const lostStudioTaskIdsRef = useRef<Set<string>>(new Set())
   const [taskTrayOpen, setTaskTrayOpen] = useState(false)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
@@ -1593,6 +1600,21 @@ export function ImageGenPanel(props: {
     })
   }
 
+  const toggleCompletionNotifications = async (): Promise<void> => {
+    if (notifyEnabled) {
+      writeCompletionNotifyPreference(false)
+      setNotifyEnabled(false)
+      return
+    }
+    const permission = await requestCompletionNotifyPermission()
+    if (permission !== 'granted') {
+      setError(tt(permission === 'denied' ? 'notify.denied' : 'notify.unsupported'))
+      return
+    }
+    writeCompletionNotifyPreference(true)
+    setNotifyEnabled(true)
+  }
+
   // Load the host-persisted history and gallery once, when the panel first
   // becomes visible. Keeping this out of boot prevents eager full-size image
   // requests while image generation is closed.
@@ -1666,13 +1688,16 @@ export function ImageGenPanel(props: {
     let timer = 0
     let nextDelay = POLL_IDLE_MS
     const visible = (): boolean => typeof document === 'undefined' || (document.visibilityState ?? 'visible') !== 'hidden'
+    // With completion notifications enabled, keep watching a hidden tab so a
+    // finished task can still surface a system notification to the operator.
+    const canPoll = (): boolean => visible() || (notifyEnabled && completionNotifyPermission() === 'granted')
     const schedule = (delay: number): void => {
       window.clearTimeout(timer)
-      if (disposed || !visible()) return
+      if (disposed || !canPoll()) return
       timer = window.setTimeout(refresh, delay)
     }
     const refresh = (): void => {
-      if (refreshing || disposed || !visible()) return
+      if (refreshing || disposed || !canPoll()) return
       refreshing = true
       nextDelay = POLL_IDLE_MS
       void (async () => {
@@ -1776,6 +1801,28 @@ export function ImageGenPanel(props: {
               if (!disposed) syncHistory(entries)
             }).catch(() => {})
           }
+          if (notifyEnabled && completionNotifyPermission() === 'granted') {
+            for (const task of next) {
+              if (task.status !== 'completed' || task.result === undefined) continue
+              if (notifiedTaskIdsRef.current.has(task.id)) continue
+              const previous = previousById.get(task.id)
+              const tracked = previous !== undefined
+                || submittedTaskIdsRef.current.has(task.id)
+                || observedTaskIdsRef.current.has(task.id)
+              if (!tracked) continue
+              if (previous?.status === 'completed') {
+                notifiedTaskIdsRef.current.add(task.id)
+                continue
+              }
+              notifiedTaskIdsRef.current.add(task.id)
+              const prompt = (task.request.prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+              const count = task.result.images.length
+              const body = count > 0
+                ? tt('notify.completedBody', { count, prompt })
+                : tt('notify.completedNoImage', { prompt })
+              showCompletionNotification(task.id, tt('notify.completedTitle'), body)
+            }
+          }
         } catch {
           // A transient host error must not stop the polling loop.
         } finally {
@@ -1804,7 +1851,7 @@ export function ImageGenPanel(props: {
       document.removeEventListener('visibilitychange', onVisibility)
       document.removeEventListener(TASK_ACTIVITY_EVENT, onTaskActivity)
     }
-  }, [api, comparison, active])
+  }, [api, comparison, active, notifyEnabled])
 
   // Release checks are host-mediated and intentionally best-effort: a GitHub
   // outage must never make the image-generation studio unavailable. The host
@@ -3507,6 +3554,20 @@ export function ImageGenPanel(props: {
             title={tt('stats.title')} disabled={!historyReady} onClick={() => { setStatsOpen(true) }}>
             <ChartColumn size={16} aria-hidden="true" />
           </button>
+          <button type="button" className={css.historyNew} data-usage-cost-open="" aria-label={tt('usage.title')}
+            title={tt('usage.title')} onClick={() => { setCostOpen(true) }}>
+            <Coins size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className={css.historyNew} data-history-trash="" aria-label={tt('trash.open')}
+            title={tt('trash.open')} onClick={() => { setTrashOpen(true) }}>
+            <Inbox size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className={css.historyNew} data-history-notify=""
+            aria-pressed={notifyEnabled ? 'true' : undefined}
+            aria-label={tt('notify.toggle')} title={tt('notify.toggleHint')}
+            onClick={() => { void toggleCompletionNotifications() }}>
+            {notifyEnabled ? <Bell size={16} aria-hidden="true" /> : <BellOff size={16} aria-hidden="true" />}
+          </button>
           <button
             type="button"
             className={css.historyNew}
@@ -5002,6 +5063,13 @@ export function ImageGenPanel(props: {
         : null}
 
       {active && statsOpen ? <HistoryStatsDialog entries={history} api={api} configured={shareConfigured} onClose={() => { setStatsOpen(false) }} /> : null}
+      {active && costOpen ? <UsageCostDialog api={api} onClose={() => { setCostOpen(false) }} /> : null}
+      {active && trashOpen ? <TrashDialog api={api} onClose={() => { setTrashOpen(false) }} onChanged={async () => {
+        const [entries, contents] = await Promise.all([api.historyList(), api.galleryContents()])
+        syncHistory(entries)
+        setGallery(contents.entries)
+        setGalleryFolders(contents.folders)
+      }} /> : null}
       {active && !privacyMode && shareImage !== null ? <ImageShareDialog source={shareImage} api={api} configured={shareConfigured} onClose={() => { setShareImage(null) }} /> : null}
       {active && categoryDeleteTarget !== null && createPortal(
         <dialog ref={categoryDialog} className={folderDialogCss.dialog} role="alertdialog"
