@@ -4445,6 +4445,7 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
 .privacyToggle[aria-pressed='true'] { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .fullscreenPrivacy { position: fixed; top: 14px; right: 62px; z-index: 1; padding: 6px 10px; border: 1px solid #777; border-radius: 6px; color: white; background: #222; cursor: pointer; }
 .imageCopyToast { position: fixed; z-index: 2100; right: 20px; bottom: 20px; max-width: min(360px, 90vw); padding: 10px 14px; border-radius: 8px; color: white; background: rgb(20 24 30 / 92%); font-size: 13px; }
+.downloadToast { position: fixed; z-index: 2100; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(460px, 92vw); padding: 10px 14px; border-radius: 10px; color: white; background: rgb(20 24 30 / 94%); font-size: 13px; line-height: 1.45; word-break: break-all; }
 @media (hover: none) { .imageCopyAction { opacity: 1; } }
 
 /* A dedicated page, retaining its draft when switching workspaces. */

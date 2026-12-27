@@ -85,7 +85,7 @@ import { buildHistoryRerunRequest, historyEntriesToRerun } from './history-rerun
 import { createZipStore } from '../zip-store.ts'
 import { completionNotifyPermission, readCompletionNotifyPreference, requestCompletionNotifyPermission, showCompletionNotification, writeCompletionNotifyPreference } from './notify.ts'
 import { ResultSheet } from './ResultSheet.tsx'
-import { downloadBlob, downloadImage, downloadUrl, imageExtension } from './result-board.ts'
+import { DOWNLOAD_NOTICE_EVENT, downloadBlob, downloadImage, downloadUrl, imageExtension, type DownloadNoticeDetail } from './result-board.ts'
 import css from './panel.module.css'
 import resultCss from './studio-results.module.css'
 
@@ -1003,6 +1003,25 @@ export function ImageGenPanel(props: {
   const [copyNotice, setCopyNotice] = useState<'copied' | 'failed' | null>(null)
   const copyNoticeTimer = useRef<number>()
   useEffect(() => () => { if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current) }, [])
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null)
+  const downloadNoticeTimer = useRef<number>()
+  useEffect(() => () => { if (downloadNoticeTimer.current !== undefined) window.clearTimeout(downloadNoticeTimer.current) }, [])
+  useEffect(() => {
+    const onDownloadNotice = (event: Event): void => {
+      const detail = (event as CustomEvent<DownloadNoticeDetail>).detail
+      if (detail === null || typeof detail !== 'object') return
+      const message = detail.saved
+        ? tt('download.savedToPhone', { path: detail.path ?? '' })
+        : detail.fallback
+          ? tt('download.saveFailedFallback', { error: detail.error ?? '' })
+          : tt('download.saveFailed', { error: detail.error ?? '' })
+      setDownloadNotice(message)
+      if (downloadNoticeTimer.current !== undefined) window.clearTimeout(downloadNoticeTimer.current)
+      downloadNoticeTimer.current = window.setTimeout(() => { setDownloadNotice(null) }, 5000)
+    }
+    window.addEventListener(DOWNLOAD_NOTICE_EVENT, onDownloadNotice)
+    return () => { window.removeEventListener(DOWNLOAD_NOTICE_EVENT, onDownloadNotice) }
+  }, [])
   useEffect(() => {
     if (!active) return
     const onKey = (event: KeyboardEvent): void => {
@@ -3367,6 +3386,19 @@ export function ImageGenPanel(props: {
     galleryMessageTimer.current = window.setTimeout(() => { setGalleryMessage(null) }, 2200)
   }
 
+  const revealDataFolder = async (folder: 'history' | 'gallery'): Promise<void> => {
+    try {
+      const result = await api.openDataFolder(folder)
+      if (!result.opened) {
+        setGalleryMessage(tt('dataFolder.unavailable', { path: result.path }))
+        if (galleryMessageTimer.current !== undefined) window.clearTimeout(galleryMessageTimer.current)
+        galleryMessageTimer.current = window.setTimeout(() => { setGalleryMessage(null) }, 5000)
+      }
+    } catch (caught) {
+      showGalleryMessage(tt('dataFolder.openFailed', { error: errorMessage(caught) }))
+    }
+  }
+
   const changeGalleryFolders = async (request: GalleryFolderAction, selectCreated = false): Promise<GalleryContents> => {
     if (galleryAdding) throw new Error(tt('gallery.folderBusy'))
     setGalleryAdding(true)
@@ -3394,19 +3426,16 @@ export function ImageGenPanel(props: {
   const exportGalleryJson = (): void => {
     const entries = gallery.filter(entry => selectedGalleryIds.has(entry.id))
     const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `dsh-imagegen-gallery-${new Date().toISOString().slice(0, 10)}.json`
-    anchor.click()
-    URL.revokeObjectURL(url)
+    downloadBlob(blob, `dsh-imagegen-gallery-${new Date().toISOString().slice(0, 10)}.json`)
   }
 
   const downloadGalleryImages = (): void => {
     gallery.filter(entry => selectedGalleryIds.has(entry.id)).forEach((entry, index) => {
       const image = entry.images[0]
       if (image === undefined) return
-      void downloadUrl(image.url, `dsh-gallery-${index + 1}.${extensionOf(image.mime)}`)
+      void downloadUrl(image.url, `dsh-gallery-${index + 1}.${extensionOf(image.mime)}`).catch(caught => {
+        setError(tt('gallery.exportZipFailed', { error: errorMessage(caught) }))
+      })
     })
   }
 
@@ -3838,7 +3867,7 @@ export function ImageGenPanel(props: {
             data-history-open-folder=""
             aria-label={tt('history.openFolder')}
             title={tt('history.openFolderHint')}
-            onClick={() => { void api.openDataFolder('history') }}
+            onClick={() => { void revealDataFolder('history') }}
           >
             <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 4.2A1.2 1.2 0 0 1 2.7 3h2.9l1.6 1.9h6.1A1.2 1.2 0 0 1 14.5 6.1v6.2a1.2 1.2 0 0 1-1.2 1.2H2.7a1.2 1.2 0 0 1-1.2-1.2z" /></svg>
           </button>
@@ -4836,7 +4865,7 @@ export function ImageGenPanel(props: {
                     <option value="newest">{tt('gallery.newest')}</option>
                     <option value="oldest">{tt('gallery.oldest')}</option>
                   </Select>
-                  <button type="button" className={css.galleryClear} data-gallery-open-folder="" title={tt('gallery.openFolderHint')} onClick={() => { void api.openDataFolder('gallery') }}>{tt('gallery.openFolder')}</button>
+                  <button type="button" className={css.galleryClear} data-gallery-open-folder="" title={tt('gallery.openFolderHint')} onClick={() => { void revealDataFolder('gallery') }}>{tt('gallery.openFolder')}</button>
                   {gallery.length > 0 ? <button type="button" className={css.galleryClear} data-gallery-clear="" onClick={() => { void clearGalleryAll() }}>{tt('gallery.clear')}</button> : null}
                 </div>
               </header>
@@ -5451,6 +5480,7 @@ export function ImageGenPanel(props: {
       {imageMenu !== null ? <ImageActionMenu x={imageMenu.x} y={imageMenu.y} groups={imageMenu.groups} label={tt('result.more')} onClose={() => { setImageMenu(null) }} /> : null}
 
       {copyNotice !== null ? createPortal(<div className={css.imageCopyToast} role={copyNotice === 'failed' ? 'alert' : 'status'}>{tt(copyNotice === 'copied' ? 'image.copied' : 'image.copyFailed')}</div>, document.body) : null}
+      {downloadNotice !== null ? createPortal(<div className={css.downloadToast} role="status">{downloadNotice}</div>, document.body) : null}
 
       {/* ------------------------------------------------- gallery toast */}
       {conversationAttachment.pending !== null ? createPortal(

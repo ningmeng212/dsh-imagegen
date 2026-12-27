@@ -12,7 +12,67 @@
  * decoding a giant data URL.
  */
 
-import type { GeneratedImage } from '../protocol.ts'
+import { DOWNLOAD_API, type GeneratedImage } from '../protocol.ts'
+
+/** Fired after a host-side download attempt so the panel can show a toast. */
+export const DOWNLOAD_NOTICE_EVENT = 'dsh-imagegen:download-notice'
+
+export interface DownloadNoticeDetail {
+  saved: boolean
+  path?: string
+  fileName?: string
+  error?: string
+  fallback?: boolean
+}
+
+function notifyDownload(detail: DownloadNoticeDetail): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<DownloadNoticeDetail>(DOWNLOAD_NOTICE_EVENT, { detail }))
+  }
+}
+
+function isMobileClient(): boolean {
+  return typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+}
+
+let capabilityRequest: Promise<boolean> | null = null
+
+async function hostSaveAvailable(): Promise<boolean> {
+  if (capabilityRequest === null) {
+    capabilityRequest = fetch(DOWNLOAD_API.capabilities, { method: 'GET' })
+      .then(async response => {
+        if (!response.ok) return false
+        const body = await response.json() as { capable?: unknown }
+        return body.capable === true
+      })
+      .catch(() => false)
+  }
+  return capabilityRequest
+}
+
+async function saveToHost(blob: Blob, filename: string): Promise<boolean> {
+  if (!isMobileClient() || !(await hostSaveAvailable())) return false
+  const response = await fetch(`${DOWNLOAD_API.save}?name=${encodeURIComponent(filename)}`, {
+    method: 'POST',
+    headers: { 'content-type': blob.type || 'application/octet-stream' },
+    body: blob,
+  })
+  let body: { ok?: unknown; path?: unknown; fileName?: unknown; message?: unknown } | null = null
+  try {
+    body = await response.json() as { ok?: unknown; path?: unknown; fileName?: unknown; message?: unknown }
+  } catch {
+    // The status below carries the failure when the body is not JSON.
+  }
+  if (!response.ok || body?.ok !== true || typeof body.path !== 'string') {
+    throw new Error(typeof body?.message === 'string' ? body.message : `HTTP ${response.status}`)
+  }
+  notifyDownload({
+    saved: true,
+    path: body.path,
+    fileName: typeof body.fileName === 'string' ? body.fileName : filename,
+  })
+  return true
+}
 
 function extensionOf(mime: string): string {
   switch (mime.split(';')[0]!.trim()) {
@@ -37,6 +97,23 @@ export function bytesFromBase64(b64: string): Uint8Array {
  * that window is another way to end up with an empty file.
  */
 export function downloadBlob(blob: Blob, filename: string): void {
+  if (isMobileClient()) {
+    void saveToHost(blob, filename).then(saved => {
+      if (!saved) browserDownload(blob, filename)
+    }).catch(error => {
+      notifyDownload({
+        saved: false,
+        fallback: true,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      browserDownload(blob, filename)
+    })
+    return
+  }
+  browserDownload(blob, filename)
+}
+
+function browserDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url

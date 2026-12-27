@@ -7,7 +7,6 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { spawn } from 'node:child_process'
 import { mkdir as fsMkdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -40,12 +39,14 @@ import { listRecipes, removeRecipe, saveRecipe } from './recipe-store.ts'
 import { RecipeValidationError } from './recipe.ts'
 import { computeStorageUsage } from './storage-usage.ts'
 import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
+import { downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
+import { openFolderInFileManager } from './open-folder.ts'
 import type { ImageRecipeInput } from './protocol.ts'
 import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -2744,17 +2745,47 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, path: dir })
           return
         }
+        const result = await openFolderInFileManager(dir)
+        writeJson(res, 200, { ok: true, opened: result.opened, path: dir, ...(result.message === undefined ? {} : { message: result.message }) })
+      },
+    },
+    // ------------------------------------- downloads: save to phone storage
+    {
+      kind: 'exact',
+      path: DOWNLOAD_API.capabilities,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const directory = await downloadSaveDirectory()
+        writeJson(res, 200, { ok: true, capable: directory !== undefined, ...(directory === undefined ? {} : { directory }) })
+      },
+    },
+    {
+      kind: 'exact',
+      path: DOWNLOAD_API.save,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const contentType = String(req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+        const allowed = contentType.startsWith('image/') || contentType === 'application/zip' || contentType === 'application/json' || contentType === 'text/plain'
+        if (!allowed) {
+          writeJson(res, 415, { ok: false, code: 'download-unsupported-type', message: 'Only image, ZIP, JSON and text downloads can be saved.' })
+          return
+        }
+        const data = await readRawBody(req, MAX_DOWNLOAD_BYTES)
+        if (data === undefined) {
+          writeJson(res, 413, { ok: false, code: 'download-too-large', message: 'The download exceeds 256 MB; export it in smaller batches.' })
+          return
+        }
+        const directory = await downloadSaveDirectory()
+        if (directory === undefined) {
+          writeJson(res, 404, { ok: false, code: 'download-unavailable', message: 'No writable phone download directory is available on this host.' })
+          return
+        }
         try {
-          const command = process.platform === 'win32'
-            ? 'explorer.exe'
-            : process.platform === 'darwin'
-              ? 'open'
-              : 'xdg-open'
-          const child = spawn(command, [dir], { detached: true, stdio: 'ignore' })
-          child.unref()
-          writeJson(res, 200, { ok: true, path: dir })
+          const name = new URL(req.url ?? '', 'http://localhost').searchParams.get('name') ?? 'dsh-image'
+          const saved = await saveDownloadBuffer(data, name, directory)
+          writeJson(res, 200, { ok: true, ...saved, directory })
         } catch (error) {
-          writeJson(res, 200, { ok: false, code: 'data-folder-failed', message: messageOf(error) })
+          writeJson(res, 500, { ok: false, code: 'download-save-failed', message: messageOf(error) })
         }
       },
     },

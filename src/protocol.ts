@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.33.0'
+export const PLUGIN_VERSION = '1.34.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -200,6 +200,16 @@ export const TASK_API = {
 
 /** Reveal the host data directory (saved images) in the OS file manager. */
 export const DATA_FOLDER_API = '/api/dsh-imagegen/data-folder/open' as const
+
+/**
+ * Host-side download saving for phone WebViews, where Blob downloads do not
+ * work. Capabilities tell the client whether the engine can write to shared
+ * phone storage; save accepts the original file bytes with a `name` query.
+ */
+export const DOWNLOAD_API = {
+  capabilities: '/api/dsh-imagegen/download/capabilities',
+  save: '/api/dsh-imagegen/download/save',
+} as const
 
 /**
  * Generation diagnostics (#38): the retained record of upstream attempts, so a

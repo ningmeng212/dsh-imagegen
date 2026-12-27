@@ -740,9 +740,10 @@ export class ImageGenApi {
   }
 
   /** Reveal one of the host data folders in the OS file manager. */
-  async openDataFolder(folder: 'history' | 'gallery' | 'root' = 'root'): Promise<{ ok: boolean; path?: string; message?: string }> {
+  async openDataFolder(folder: 'history' | 'gallery' | 'root' = 'root'): Promise<{ opened: boolean; path: string; message?: string }> {
     const response = await fetch(DATA_FOLDER_API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder }) })
-    return await readEnvelope<{ ok: true; path: string }>(response)
+    const body = await readEnvelope<{ ok: true; opened?: boolean; path: string; message?: string }>(response)
+    return { opened: body.opened !== false, path: body.path, ...(body.message === undefined ? {} : { message: body.message }) }
   }
 
   /** Probe the configured S3-compatible object storage with a small upload. */

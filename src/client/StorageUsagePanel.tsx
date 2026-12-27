@@ -66,7 +66,8 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
     setOpening(true)
     setError(null)
     try {
-      await props.api.openDataFolder('root')
+      const result = await props.api.openDataFolder('root')
+      if (!result.opened) setError(tt('dataFolder.unavailable', { path: result.path }))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
