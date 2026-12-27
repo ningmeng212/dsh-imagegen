@@ -10,7 +10,7 @@ export interface PromptModelConfig {
 }
 
 /** Why a channel cannot back a chat request (absent when it can). */
-export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini'
+export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini' | 'sdwebui'
 
 /** Where the chat request's credential came from. */
 export type PromptKeySource = 'draft' | 'custom' | 'channel' | 'none'
@@ -83,8 +83,11 @@ function endpoint(base: string, suffix: string): string {
 function headers(apiKey: string, apiUrl = ''): HeadersInit {
   const key = apiKey.trim()
   let host = ''
+  let sdWebUi = false
   try {
-    host = new URL(apiUrl).hostname.toLowerCase()
+    const url = new URL(apiUrl)
+    host = url.hostname.toLowerCase()
+    sdWebUi = /\/sdapi\/v1(?:\/|$)/i.test(url.pathname)
   } catch {
     host = ''
   }
@@ -94,7 +97,9 @@ function headers(apiKey: string, apiUrl = ''): HeadersInit {
       ? {}
       : host === 'generativelanguage.googleapis.com'
         ? { 'x-goog-api-key': key }
-        : { authorization: `Bearer ${key}` },
+        : sdWebUi && key.includes(':')
+          ? { authorization: `Basic ${Buffer.from(key, 'utf8').toString('base64')}` }
+          : { authorization: `Bearer ${key}` },
   }
 }
 
@@ -116,6 +121,10 @@ function modelListUrls(config: ModelListConfig): string[] {
   const base = config.apiUrl.trim().replace(/\/+$/, '')
   if (base === '') throw new PromptConfigError('prompt-url-missing', 'API URL is required')
   const urls: string[] = []
+  if (resolveChannelProtocol(base, config.protocol) === 'sdwebui') {
+    const root = base.replace(/\/sdapi\/v1(?:\/(?:sd-models|txt2img|img2img))?\/?$/i, '')
+    return [`${root}/sdapi/v1/sd-models`]
+  }
   if (resolveChannelProtocol(base, config.protocol) === 'chat-completions' && isChatCompletionsUrl(base)) {
     const url = new URL(base)
     url.pathname = `${url.pathname.replace(/\/chat\/completions\/?$/, '')}/models`
@@ -192,6 +201,10 @@ function modelRecordsOf(body: unknown): ModelRecord[] | undefined {
           ? (item as { model: string }).model.trim()
           : item !== null && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string'
             ? (item as { name: string }).name.trim()
+            : item !== null && typeof item === 'object' && typeof (item as { title?: unknown }).title === 'string'
+              ? (item as { title: string }).title.trim()
+              : item !== null && typeof item === 'object' && typeof (item as { model_name?: unknown }).model_name === 'string'
+                ? (item as { model_name: string }).model_name.trim()
             : ''
     ).replace(/^models\//, '')
     return id === '' ? [] : [{ ...(typeof item === 'object' && item !== null ? item as Record<string, unknown> : {}), id }]
@@ -354,6 +367,9 @@ export async function listOpenAIModels(config: ModelListConfig): Promise<string[
 
 /** List only models that advertise or conventionally represent image generation. */
 export async function listImageModels(config: ModelListConfig): Promise<string[]> {
+  if (resolveChannelProtocol(config.apiUrl.trim(), config.protocol) === 'sdwebui') {
+    return [...new Set((await listModelRecords(config)).map(record => record.id))].sort((a, b) => a.localeCompare(b))
+  }
   // Only the image path probes `?kind=image`: the chat model list must stay
   // exactly what the plain endpoint exposes.
   return [...new Set((await listModelRecords({ ...config, imageKindFilter: true })).filter(isImageModelRecord).map(record => record.id))]

@@ -928,6 +928,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           models: preset.models,
           ...preset.subscription === undefined ? {} : { subscription: preset.subscription },
           ...preset.experimental === undefined ? {} : { experimental: preset.experimental },
+          ...preset.protocol === undefined ? {} : { protocol: preset.protocol },
         }))
         writeJson(res, 200, { ok: true, presets })
       },

@@ -8,7 +8,7 @@
  * Framework-free (pure data), safe for the host routes to serve directly.
  */
 
-import { DEFAULT_SUBSCRIPTION_MODELS, type ModelMapping, type SubscriptionProvider } from './protocol.ts'
+import { DEFAULT_SUBSCRIPTION_MODELS, type ChannelProtocolPreference, type ModelMapping, type SubscriptionProvider } from './protocol.ts'
 
 /** One built-in provider the settings card can instantiate a channel from. */
 export interface PresetProvider {
@@ -26,6 +26,8 @@ export interface PresetProvider {
   subscription?: SubscriptionProvider
   /** True when the subscription relies on an undocumented interface. */
   experimental?: boolean
+  /** Default wire protocol for channels instantiated from this preset. */
+  protocol?: ChannelProtocolPreference
 }
 
 export const IMAGE_PRESETS: PresetProvider[] = [
@@ -101,6 +103,14 @@ export const IMAGE_PRESETS: PresetProvider[] = [
     models: [
       { alias: 'grok-imagine-image', id: 'grok-imagine-image' },
     ],
+  },
+  {
+    id: 'stable-diffusion-webui',
+    name: 'Stable Diffusion WebUI（本地）',
+    apiUrl: 'http://127.0.0.1:7860',
+    hint: '本地 A1111 / Forge SD WebUI：自动检测模型，支持文生图与单张参考图图生图，无需 API Key',
+    models: [],
+    protocol: 'sdwebui',
   },
   {
     id: 'chatgpt-subscription',

@@ -1447,6 +1447,173 @@ async function generateCloudflareImage(
   return fanOutResult(settled, count)
 }
 
+/** Normalize a Stable Diffusion WebUI channel URL to the instance root. */
+function sdWebUiBaseUrl(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl)
+    url.pathname = url.pathname.replace(/\/sdapi\/v1(?:\/(?:txt2img|img2img))?\/?$/i, '') || '/'
+    url.search = ''
+    url.hash = ''
+    return `${url.origin}${url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return baseUrl.replace(/\/+$/, '').replace(/\/sdapi\/v1(?:\/(?:txt2img|img2img))?\/?$/i, '')
+  }
+}
+
+/** Map the panel's aspect ratio and quality tiers to SD WebUI pixel sizes. */
+function sdWebUiSize(request: GenerateRequest): { width: number; height: number } {
+  const quality = request.quality.trim().toLowerCase()
+  const base = quality === '2k' ? 1536 : quality === '4k' || quality === '8k' ? 2048 : 1024
+  const ratio = request.size.trim()
+  const parts = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(ratio)
+  const a = parts === null ? 1 : Number(parts[1])
+  const b = parts === null ? 1 : Number(parts[2])
+  const scale = base / Math.max(a, b)
+  const round = (value: number): number => Math.max(64, Math.round(value / 8) * 8)
+  return { width: round(a * scale), height: round(b * scale) }
+}
+
+/** Stable Diffusion WebUI optional authentication: `user:password` uses Basic. */
+function sdWebUiHeaders(apiKey: string): Record<string, string> {
+  const key = apiKey.trim()
+  if (key === '') return { 'content-type': 'application/json', accept: 'application/json' }
+  const authorization = key.includes(':')
+    ? `Basic ${Buffer.from(key, 'utf8').toString('base64')}`
+    : `Bearer ${key}`
+  return { authorization, 'content-type': 'application/json', accept: 'application/json' }
+}
+
+/** One Stable Diffusion WebUI txt2img or img2img call. */
+async function requestOneSdWebUiImage(
+  baseUrl: string,
+  upstream: UpstreamConfig,
+  request: GenerateRequest,
+  signal?: AbortSignal,
+): Promise<GeneratedImage[]> {
+  const model = wireModel(request)
+  const extraBody = upstream.extraBody
+  if (extraBody !== undefined && !validImageExtraBody(extraBody)) {
+    throw new ImageGenError('渠道额外请求参数必须为不含保留字段的 JSON 对象，且大小不能超过 16 KiB', 'invalid-extra-image-body')
+  }
+  const target = request.mode === 'edit' ? 'img2img' : 'txt2img'
+  const requestUrl = `${sdWebUiBaseUrl(baseUrl)}/sdapi/v1/${target}`
+  const quality = request.quality.trim().toLowerCase()
+  const size = sdWebUiSize(request)
+  const body: Record<string, unknown> = {
+    ...(extraBody ?? {}),
+    prompt: request.prompt,
+    width: size.width,
+    height: size.height,
+    steps: quality === '4k' || quality === '8k' ? 40 : quality === '2k' ? 32 : 25,
+    cfg_scale: 7,
+    seed: -1,
+    batch_size: 1,
+    n_iter: 1,
+    override_settings: model === '' ? {} : { sd_model_checkpoint: model },
+  }
+  if (request.mode === 'edit') {
+    if (typeof request.image !== 'string' || request.image === '') {
+      throw new ImageGenError('图生图需要上传参考图片', 'edit-image-missing')
+    }
+    const parsed = parseDataUrl(request.image)
+    if (parsed === undefined) throw new ImageGenError('参考图片格式无效', 'edit-image-invalid')
+    if (request.size.trim() === '' || request.size.trim() === 'auto') {
+      const dimensions = imageDimensions(Buffer.from(parsed.base64, 'base64'))
+      if (dimensions !== undefined) {
+        body.width = Math.max(64, Math.round(dimensions.width / 8) * 8)
+        body.height = Math.max(64, Math.round(dimensions.height / 8) * 8)
+      }
+    }
+    body.init_images = [request.image]
+    body.denoising_strength = 0.75
+  }
+  const requestBody = JSON.stringify(body)
+  const budget = requestSignal(signal, upstreamTimeoutMs(request))
+  try {
+    const context = attemptContext(upstream, request, 'generate', requestUrl, 'POST', requestBody, Date.now())
+    let response: Response
+    try {
+      response = await fetch(requestUrl, {
+        method: 'POST',
+        headers: sdWebUiHeaders(upstream.apiKey),
+        body: requestBody,
+        signal: budget.signal,
+      })
+    } catch (error) {
+      const network = networkErrorFields(error)
+      const failure = isBudgetTimeout(error)
+        ? new ImageGenError(`上游接口响应超时（${Math.round(upstreamTimeoutMs(request) / 1000)} 秒）`, 'upstream-timeout')
+        : signal?.aborted === true
+          ? new ImageGenError('任务已取消', 'cancelled')
+          : new ImageGenError(
+            `无法连接本地 SD WebUI：${network.detail}${network.errorCode === undefined ? '' : ` [${network.errorCode}]`} · 请求地址 ${displayUrl(requestUrl)}`,
+            'upstream-unreachable',
+          )
+      recordFailure(context, failure)
+      throw failure
+    }
+    let payload: unknown
+    const responseText = await readResponseText(response)
+    try {
+      payload = JSON.parse(responseText)
+    } catch (error) {
+      const failure = isBudgetTimeout(error)
+        ? new ImageGenError(`上游接口响应超时（${Math.round(upstreamTimeoutMs(request) / 1000)} 秒）`, 'upstream-timeout')
+        : signal?.aborted === true
+          ? new ImageGenError('任务已取消', 'cancelled')
+          : new ImageGenError(`SD WebUI 返回了非 JSON 响应（HTTP ${response.status}）`, 'upstream-invalid', response.status)
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: responseText })
+      throw failure
+    }
+    if (!response.ok || payload === null || typeof payload !== 'object') {
+      const failure = new ImageGenError(
+        `${upstreamMessage(payload, response.status)}（HTTP ${response.status} · ${displayUrl(requestUrl)}）`,
+        'upstream-rejected',
+        response.status,
+      )
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: responseText })
+      throw failure
+    }
+    const record = payload as Record<string, unknown>
+    const encoded = Array.isArray(record.images)
+      ? record.images.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+      : []
+    if (encoded.length === 0) {
+      const detail = typeof record.error === 'string' && record.error.trim() !== ''
+        ? record.error
+        : typeof record.detail === 'string' && record.detail.trim() !== '' ? record.detail : ''
+      const failure = new ImageGenError(detail === '' ? 'SD WebUI 响应中没有可用的图片结果' : `SD WebUI：${detail}`, 'upstream-empty')
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: responseText })
+      throw failure
+    }
+    const images: GeneratedImage[] = []
+    for (const item of encoded) {
+      const parsed = parseDataUrl(item)
+      const bytes = Buffer.from(parsed?.base64 ?? item, 'base64')
+      const mime = detectImageMime(bytes)
+      if (mime === undefined) throw new ImageGenError('SD WebUI 返回了无法识别的图片数据', 'upstream-invalid', response.status)
+      images.push({ b64: bytes.toString('base64'), mime })
+    }
+    return images
+  } finally {
+    budget.dispose()
+  }
+}
+
+/** Run N parallel Stable Diffusion WebUI image calls and flatten the result. */
+async function generateSdWebUiImages(
+  baseUrl: string,
+  upstream: UpstreamConfig,
+  request: GenerateRequest,
+  signal?: AbortSignal,
+): Promise<GenerateResult> {
+  const count = effectiveCount(request)
+  const settled = await Promise.allSettled(
+    Array.from({ length: count }, () => withTransientRetry(() => requestOneSdWebUiImage(baseUrl, upstream, request, signal), signal, upstream.retryMaxAttempts)),
+  )
+  return fanOutResult(settled, count)
+}
+
 /**
  * Qwen-Image (DashScope native multimodal-generation): one chat-style request
  * carries the prompt (plus the reference image for edit mode) and answers
@@ -2088,13 +2255,16 @@ export async function generateImage(upstream: UpstreamConfig, request: GenerateR
   const configuredBaseUrl = upstream.apiUrl.trim().replace(/\/+$/, '')
   const baseUrl = normalizeModelScopeBaseUrl(configuredBaseUrl, upstream.apiUrlFull === true)
   if (baseUrl === '') throw new ImageGenError('api_url 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
-  if (upstream.apiKey.trim() === '') throw new ImageGenError('api_key 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
   const protocol = resolveChannelProtocol(baseUrl, upstream.protocol)
+  if (protocol !== 'sdwebui' && upstream.apiKey.trim() === '') throw new ImageGenError('api_key 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
   const jsonEdit = request.mode === 'edit' && usesJsonGenerationEdits(upstream)
-  if (request.mask !== undefined && (request.mode !== 'edit' || jsonEdit || protocol === 'chat-completions' || protocol === 'gemini' || ['grok', 'nanobanana', 'seedream', 'sensenova', 'qwen', 'minimax', 'zhipu', 'cloudflare'].includes(modelFamily(wireModel(request))))) {
+  if (request.mask !== undefined && (request.mode !== 'edit' || jsonEdit || protocol === 'chat-completions' || protocol === 'gemini' || protocol === 'sdwebui' || ['grok', 'nanobanana', 'seedream', 'sensenova', 'qwen', 'minimax', 'zhipu', 'cloudflare'].includes(modelFamily(wireModel(request))))) {
     throw new ImageGenError('当前模型或渠道协议不支持原生遮罩，请选择支持 images/edits 遮罩的 GPT Image 等 API 模型', 'mask-unsupported')
   }
   if (request.mode === 'edit') validateEditReferences(request, upstreamEditReferenceLimit(wireModel(request), upstream))
+  if (protocol === 'sdwebui') {
+    return finalizeResult(await generateSdWebUiImages(baseUrl, upstream, request, options.signal), request)
+  }
   if (protocol === 'chat-completions') {
     return finalizeResult(await generateChatCompletionImages(upstream, baseUrl, request, options.signal), request)
   }

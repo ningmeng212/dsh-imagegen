@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.28.0'
+export const PLUGIN_VERSION = '1.32.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -27,7 +27,7 @@ export const SUBSCRIPTION_PROVIDERS = ['chatgpt-sub', 'grok-sub', 'google-sub', 
 export type SubscriptionProvider = typeof SUBSCRIPTION_PROVIDERS[number]
 
 /** Transport protocol a channel uses to reach its gateway. */
-export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini'
+export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini' | 'sdwebui'
 
 /** Stored preference: auto keeps old channels on images unless the URL is explicit. */
 export type ChannelProtocolPreference = 'auto' | ChannelProtocol
@@ -64,9 +64,23 @@ export function isGeminiGenerateContentUrl(value: string): boolean {
   }
 }
 
+/** Whether a URL points at a local Stable Diffusion WebUI (A1111) instance.
+ *  The default port is 7860; an explicit /sdapi/v1 root is also accepted. */
+export function isSdWebUiUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed === '') return false
+  try {
+    const url = new URL(trimmed)
+    const path = url.pathname.replace(/\/+$/, '')
+    return /\/sdapi\/v1$/i.test(path) || (url.port === '7860' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost'))
+  } catch {
+    return false
+  }
+}
+
 /** Whether a stored value is one of the accepted protocol preferences. */
 export function isChannelProtocolPreference(value: unknown): value is ChannelProtocolPreference {
-  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini'
+  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini' || value === 'sdwebui'
 }
 
 /** Both ModelScope inference sites use the same asynchronous Images API. */
@@ -81,9 +95,10 @@ export function isModelScopeInference(baseUrl: string): boolean {
 
 /** Resolve a channel preference without changing legacy behavior by default. */
 export function resolveChannelProtocol(apiUrl: string, preference: ChannelProtocolPreference | undefined = 'auto'): ChannelProtocol {
-  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini') return preference
+  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini' || preference === 'sdwebui') return preference
   if (isChatCompletionsUrl(apiUrl)) return 'chat-completions'
-  return isGeminiGenerateContentUrl(apiUrl) ? 'gemini' : 'images'
+  if (isGeminiGenerateContentUrl(apiUrl)) return 'gemini'
+  return isSdWebUiUrl(apiUrl) ? 'sdwebui' : 'images'
 }
 
 /** Subscription channels with a fixed image model. */
@@ -1414,6 +1429,8 @@ export interface PresetProviderView {
   subscription?: SubscriptionProvider
   /** True when the subscription relies on an undocumented interface. */
   experimental?: boolean
+  /** Default wire protocol for channels instantiated from this preset. */
+  protocol?: ChannelProtocolPreference
 }
 
 export type GenerationTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
