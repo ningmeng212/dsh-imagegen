@@ -365,7 +365,8 @@
   }
 }
 
-.mediaCorner [data-generation-duration] {
+.mediaCorner [data-generation-duration],
+.mediaCorner [data-generation-cached] {
   position: static;
   right: auto;
   bottom: auto;

@@ -136,7 +136,7 @@ export function StudioResults(props: {
             >
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 3v6.5" /><path d="M5.2 7.2 8 10l2.8-2.8" /><path d="M3.4 12.6h9.2" /></svg>
             </button>
-            <GenerationDurationBadge durationMs={display.durationMs} />
+            <GenerationDurationBadge durationMs={display.durationMs} cached={display.cached} />
           </div>
         ) : null}
         {display !== undefined ? (

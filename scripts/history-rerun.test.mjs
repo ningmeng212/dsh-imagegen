@@ -32,6 +32,7 @@ test('text rerun preserves model, prompt, parameters and destination', () => {
   assert.deepEqual(request, {
     mode: 'text',
     model: 'new-model',
+    noCache: true,
     channelId: 'channel-b',
     prompt: 'a red fox in snow',
     size: '3:4',

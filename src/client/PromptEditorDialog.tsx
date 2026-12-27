@@ -12,10 +12,12 @@
  * stays inside, focus returns to whatever opened it, and a backdrop click closes.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Maximize2, X } from 'lucide-react'
-import { tt } from './helpers.ts'
+import { History, Maximize2, X } from 'lucide-react'
+import { tt, errorMessage } from './helpers.ts'
+import { ImageGenApi } from './api.ts'
+import type { PromptVersion } from '../protocol.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
 import css from './panel.module.css'
 
@@ -36,6 +38,26 @@ export function PromptEditorDialog(props: {
   useImageGenLanguageTick()
   const root = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  const api = useRef<ImageGenApi | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [versions, setVersions] = useState<PromptVersion[] | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyBusy, setHistoryBusy] = useState<string | null>(null)
+  const apiClient = (): ImageGenApi => { api.current ??= new ImageGenApi(); return api.current }
+
+  useEffect(() => {
+    if (!historyOpen || versions !== null) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const list = await apiClient().promptVersions()
+        if (!cancelled) { setVersions(list); setHistoryError(null) }
+      } catch (error) {
+        if (!cancelled) { setVersions([]); setHistoryError(errorMessage(error)) }
+      }
+    })()
+    return () => { cancelled = true }
+  }, [historyOpen, versions])
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -67,6 +89,46 @@ export function PromptEditorDialog(props: {
     ? tt('prompt.count', { count })
     : tt('prompt.countLimit', { count, limit: props.limit })
 
+  const saveCurrentVersion = async (): Promise<void> => {
+    if (props.value.trim() === '') return
+    setHistoryBusy('save')
+    setHistoryError(null)
+    try {
+      setVersions(await apiClient().promptVersionAdd({ text: props.value }))
+      setHistoryOpen(true)
+    } catch (error) {
+      setHistoryError(errorMessage(error))
+    } finally {
+      setHistoryBusy(null)
+    }
+  }
+
+  const removeVersion = async (id: string): Promise<void> => {
+    setHistoryBusy(id)
+    setHistoryError(null)
+    try {
+      setVersions(await apiClient().promptVersionRemove(id))
+    } catch (error) {
+      setHistoryError(errorMessage(error))
+    } finally {
+      setHistoryBusy(null)
+    }
+  }
+
+  const clearVersions = async (): Promise<void> => {
+    if (typeof window !== 'undefined' && !window.confirm(tt('prompt.historyClearConfirm'))) return
+    setHistoryBusy('clear')
+    setHistoryError(null)
+    try {
+      await apiClient().promptVersionClear()
+      setVersions([])
+    } catch (error) {
+      setHistoryError(errorMessage(error))
+    } finally {
+      setHistoryBusy(null)
+    }
+  }
+
   return createPortal(
     <div
       className={css.promptEditorBackdrop}
@@ -87,6 +149,16 @@ export function PromptEditorDialog(props: {
             {tt('prompt.editor.title')}
           </span>
           <span id="dsh-imagegen-prompt-editor-hint" className={css.promptEditorHint}>{tt('prompt.editor.hint')}</span>
+          <button
+            type="button"
+            className={css.promptEditorHistoryToggle}
+            data-prompt-history-toggle=""
+            aria-pressed={historyOpen}
+            onClick={() => { setHistoryOpen(value => !value) }}
+          >
+            <History size={14} strokeWidth={1.8} aria-hidden="true" />
+            {tt('prompt.history')}{versions === null ? '' : ` ${versions.length}`}
+          </button>
           <button type="button" className={css.promptEditorClose} aria-label={tt('preview.close')} title={tt('preview.close')} onClick={props.close}>
             <X size={15} strokeWidth={1.9} aria-hidden="true" />
           </button>
@@ -101,6 +173,71 @@ export function PromptEditorDialog(props: {
           spellCheck={false}
           onChange={event => { props.onChange(event.target.value) }}
         />
+
+        {historyOpen ? (
+          <section className={css.promptHistory} data-prompt-history="" aria-label={tt('prompt.history')}>
+            <div className={css.promptHistoryHead}>
+              <strong>{tt('prompt.history')}</strong>
+              <span className={css.promptHistoryHint}>{tt('prompt.historyHint')}</span>
+              <span className={css.promptEditorSpacer} />
+              <button
+                type="button"
+                className={css.promptHistoryAction}
+                disabled={props.value.trim() === '' || historyBusy !== null}
+                onClick={() => { void saveCurrentVersion() }}
+              >
+                {historyBusy === 'save' ? tt('prompt.historySaving') : tt('prompt.historySave')}
+              </button>
+              {versions !== null && versions.length > 0 ? (
+                <button
+                  type="button"
+                  className={css.promptHistoryAction}
+                  disabled={historyBusy !== null}
+                  onClick={() => { void clearVersions() }}
+                >
+                  {tt('prompt.historyClear')}
+                </button>
+              ) : null}
+            </div>
+            {historyError !== null ? <p className={css.promptHistoryError} role="status">{historyError}</p> : null}
+            {versions === null ? (
+              <p className={css.promptHistoryEmpty}>{tt('prompt.historyLoading')}</p>
+            ) : versions.length === 0 ? (
+              <p className={css.promptHistoryEmpty}>{tt('prompt.historyEmpty')}</p>
+            ) : (
+              <ul className={css.promptHistoryList}>
+                {versions.map(version => (
+                  <li key={version.id} className={css.promptHistoryItem}>
+                    <p className={css.promptHistoryText}>{version.text}</p>
+                    <div className={css.promptHistoryMeta}>
+                      <span>{new Date(version.lastUsedAt).toLocaleString()}</span>
+                      {version.model ? <span>{version.model}</span> : null}
+                      {version.uses > 1 ? <span>{tt('prompt.historyUses', { count: version.uses })}</span> : null}
+                    </div>
+                    <div className={css.promptHistoryActions}>
+                      <button
+                        type="button"
+                        className={css.promptHistoryUse}
+                        disabled={historyBusy !== null}
+                        onClick={() => { props.onChange(version.text) }}
+                      >
+                        {tt('prompt.historyUse')}
+                      </button>
+                      <button
+                        type="button"
+                        className={css.promptHistoryRemove}
+                        disabled={historyBusy !== null}
+                        onClick={() => { void removeVersion(version.id) }}
+                      >
+                        {historyBusy === version.id ? tt('prompt.historyRemoving') : tt('prompt.historyRemove')}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : null}
 
         <footer className={css.promptEditorFooter}>
           <span

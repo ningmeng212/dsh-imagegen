@@ -310,6 +310,7 @@ function mimeOfPath(filePath: string): string {
   }
 }
 import { ImageGenerationRuntime, type ChannelsView, type RuntimeChannel } from './generation-runtime.ts'
+import { recordPromptHistory } from './prompt-history-store.ts'
 import { registerAgentImageTools } from './agent-image-tools.ts'
 import { registerEditImageCommand } from './edit-image-command.ts'
 import { setImageDataRoot, imageDataRoot } from './image-storage-path.ts'
@@ -340,7 +341,7 @@ export { SubscriptionManager, vendorOf, subscriptionOauthRef } from './subscript
 export { generateImage, ImageGenError } from './engine.ts'
 export { promptCharLimit } from './model-catalog.ts'
 export { analyzeLayers, normalizeLayerPlan, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
-export { ImageGenerationRuntime } from './generation-runtime.ts'
+export { ImageGenerationRuntime, generationCacheKey } from './generation-runtime.ts'
 export { registerAgentImageTools, resolveAgentImageModel } from './agent-image-tools.ts'
 export { CanvasPresence } from './canvas-presence.ts'
 export { latestSessionImage, registerEditImageCommand } from './edit-image-command.ts'
@@ -416,6 +417,8 @@ export interface Config {
   downloadTimeoutSeconds?: number
   /** Host-wide number of generation tasks allowed to run together (1–8). */
   queueConcurrency?: number
+  /** Reuse an identical completed generation from history instead of calling upstream again. */
+  generationCache?: boolean
   /**
    * While the studio is open, hand the whole left column to image history: the
    * shell's brand row, New Session button and panel list step aside so the
@@ -532,6 +535,7 @@ const configSchema = z.object({
   localStoragePath: z.string().default('').volatile(),
   downloadTimeoutSeconds: z.number().default(60).volatile(),
   queueConcurrency: z.number().default(4).volatile(),
+  generationCache: z.boolean().default(true).volatile(),
   sidebarTakeover: z.boolean().default(true).volatile(),
   storageEnabled: z.boolean().default(false).volatile(),
   storageEndpoint: z.string().default('').volatile(),
@@ -671,6 +675,8 @@ export interface EffectiveConfig {
   downloadTimeoutMs: number
   /** Host-wide generation concurrency (1–8). */
   queueConcurrency: number
+  /** Whether identical completed generations may be reused from history. */
+  generationCache: boolean
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover: boolean
   /** Infinite-canvas skill settings. */
@@ -843,6 +849,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
       },
       downloadTimeoutMs: effectiveDownloadTimeoutMs(value.downloadTimeoutSeconds),
       queueConcurrency: value.queueConcurrency ?? 4,
+      generationCache: value.generationCache ?? true,
       sidebarTakeover: value.sidebarTakeover ?? true,
       skills: {
         enabled: value.skillsEnabled ?? true,
@@ -872,7 +879,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
   // the download budget.
   const channelsView = (): ChannelsView => {
     const value = resolve()
-    return { channels: value.channels, defaultChannelId: value.defaultChannelId, downloadTimeoutMs: value.downloadTimeoutMs, queueConcurrency: value.queueConcurrency }
+    return { channels: value.channels, defaultChannelId: value.defaultChannelId, downloadTimeoutMs: value.downloadTimeoutMs, queueConcurrency: value.queueConcurrency, cacheEnabled: value.generationCache }
   }
 
   // Object-storage sync: the image stores announce every file they write; the
@@ -895,7 +902,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
   // entry points; Agent tools wait for their task result by default and render
   // images in the tool result instead of injecting a synthetic user message.
   const subscriptions = new SubscriptionManager(ctx)
-  const runtime = new ImageGenerationRuntime(channelsView, undefined, subscriptions)
+  const runtime = new ImageGenerationRuntime(channelsView, undefined, subscriptions, { record: recordPromptHistory })
   const pendingConversationImages = new Map<string, ImageAttachmentRef>()
   const canvasPresence = new CanvasPresence()
 

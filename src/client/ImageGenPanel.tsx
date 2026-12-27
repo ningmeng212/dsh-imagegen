@@ -2308,7 +2308,7 @@ export function ImageGenPanel(props: {
     setError(null)
     try {
       const submitted = await Promise.all(group.map(item => item.taskId === undefined
-        ? api.taskSubmit({ ...item.source })
+        ? api.taskSubmit({ ...item.source, noCache: true })
         : api.taskRetry(item.taskId)))
       for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
       setTasks(previous => [...submitted, ...previous])
@@ -3473,7 +3473,7 @@ export function ImageGenPanel(props: {
                 onClick={() => { openPreview(item.images, imageIndex, item.prompt) }}
               >
                 <img className={css.image} src={srcOf(image)} alt={`${group.label} ${imageIndex + 1}`} onContextMenu={event => openImageMenu(event, image)} />
-                <GenerationDurationBadge durationMs={image.durationMs} />
+                <GenerationDurationBadge durationMs={image.durationMs} cached={image.cached} />
                 <span className={css.ecommerceResultBadge}>{group.label}</span>
                 <span className={css.ecommerceTaskActions} onClick={event => event.stopPropagation()}>
                   <button type="button" className={css.ecommerceActionChip} onClick={() => downloadImage(image, `product-${item.slotKey || item.id}-${imageIndex + 1}`)}>{tt('download')}</button>
@@ -4804,7 +4804,7 @@ export function ImageGenPanel(props: {
                         </label>
                         <button type="button" className={css.galleryImageButton} data-selecting={gallerySelecting ? '' : undefined} onClick={() => { if (gallerySelecting) toggleGallerySelection(entry.id); else void viewGalleryEntry(entry) }} title={gallerySelecting ? tt('gallery.select') : tt('preview.open')}>
                           <CachedThumb api={api} kind="gallery" imageRef={image} className={css.galleryImage} alt={entry.prompt} />
-                          <GenerationDurationBadge durationMs={image.durationMs} />
+                          <GenerationDurationBadge durationMs={image.durationMs} cached={image.cached} />
                           <span className={css.galleryBadge}>{entry.mode === 'edit' ? tt('mode.edit') : tt('mode.text')}</span>
                         </button>
                         <div className={css.galleryCardActions}>
@@ -5008,7 +5008,7 @@ export function ImageGenPanel(props: {
                           onClick={() => { openPreview(taskImages, 0, task.request.prompt) }}
                         >
                           <img src={srcOf(image)} alt={task.request.model} onContextMenu={event => openImageMenu(event, image, task.request)} />
-                          <GenerationDurationBadge durationMs={image.durationMs} />
+                          <GenerationDurationBadge durationMs={image.durationMs} cached={image.cached} />
                         </button>
                       ) : task.status === 'queued' || task.status === 'running' ? (
                         <div className={css.comparisonPending} role="status">
@@ -5117,7 +5117,7 @@ export function ImageGenPanel(props: {
                         >
                           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 3v6.5" /><path d="M5.2 7.2 8 10l2.8-2.8" /><path d="M3.4 12.6h9.2" /></svg>
                         </button>
-                        <GenerationDurationBadge durationMs={image.durationMs} />
+                        <GenerationDurationBadge durationMs={image.durationMs} cached={image.cached} />
                       </div>
                     </div>
                     <ImageResultMeta image={image} size={size} model={image.model ?? viewingEntry?.model} channel={image.channel ?? viewingEntry?.channel} />
@@ -5188,7 +5188,7 @@ export function ImageGenPanel(props: {
               <figure key={task.id}><figcaption>{task.request.model}</figcaption>{task.result!.images.map((image, index) => (
                 <div key={index} className={css.comparisonFullscreenImage}>
                   <img src={srcOf(image)} alt={task.request.model} onContextMenu={event => openImageMenu(event, image, task.request)} />
-                  <GenerationDurationBadge durationMs={image.durationMs} />
+                  <GenerationDurationBadge durationMs={image.durationMs} cached={image.cached} />
                 </div>
               ))}</figure>
             ))}

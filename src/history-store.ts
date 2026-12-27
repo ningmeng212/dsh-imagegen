@@ -13,7 +13,7 @@ import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, MAX_EDIT_REFERENC
 import { randomUUID } from 'node:crypto'
 import { pickImageMetadata } from './image-metadata.ts'
 import path from 'node:path'
-import { HISTORY_API, HISTORY_CATEGORY_MAX_DEPTH, type GenerateMode, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TrashedEntry } from './protocol.ts'
+import { HISTORY_API, HISTORY_CATEGORY_MAX_DEPTH, type GenerateMode, type GeneratedImage, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TrashedEntry } from './protocol.ts'
 import { sanitizeRefName } from './ref-name.ts'
 import { readThumbnail, removeThumbnail, thumbnailFileOf, writeThumbnail } from './image-thumbnails.ts'
 import { notifyImageSaved } from './storage-sync.ts'
@@ -46,6 +46,8 @@ interface StoredImage {
   channelId?: string
   channel?: string
   upstream?: string
+  cached?: boolean
+  cachedFrom?: string
 }
 
 /** One entry's on-disk record. */
@@ -78,6 +80,8 @@ interface StoredEntry {
   slotLabel?: string
   canvas?: HistoryEntryInput['canvas']
   tags?: string[]
+  /** Hash of the generation inputs; lets identical requests reuse this entry's images. */
+  cacheKey?: string
 }
 
 /** The index.json shape. */
@@ -361,6 +365,8 @@ function toWire(entry: StoredEntry): HistoryEntry {
         ...thumb === undefined ? {} : { thumbUrl: `${HISTORY_API.thumbnail}/${thumb}` },
         ...image.revisedPrompt === undefined ? {} : { revisedPrompt: image.revisedPrompt },
         ...image.durationMs === undefined ? {} : { durationMs: image.durationMs },
+        ...image.cached === true ? { cached: true } : {},
+        ...image.cachedFrom === undefined ? {} : { cachedFrom: image.cachedFrom },
         ...pickImageMetadata(image),
       }
     }),
@@ -596,6 +602,7 @@ export async function appendHistory(input: HistoryEntryInput): Promise<HistoryEn
       ...input.slotKey === undefined ? {} : { slotKey: input.slotKey },
       ...input.slotLabel === undefined ? {} : { slotLabel: input.slotLabel },
       ...input.canvas === undefined ? {} : { canvas: input.canvas },
+      ...input.cacheKey === undefined ? {} : { cacheKey: input.cacheKey },
     }
     const merged = [entry, ...previous]
     try {
@@ -608,6 +615,8 @@ export async function appendHistory(input: HistoryEntryInput): Promise<HistoryEn
           mime: image.mime,
           ...image.revisedPrompt === undefined ? {} : { revisedPrompt: image.revisedPrompt },
           ...image.durationMs === undefined ? {} : { durationMs: image.durationMs },
+          ...image.cached === true ? { cached: true } : {},
+          ...image.cachedFrom === undefined ? {} : { cachedFrom: image.cachedFrom },
           ...pickImageMetadata(image),
         })
       }
@@ -716,6 +725,51 @@ export async function emptyHistoryTrash(): Promise<void> {
     await writeTrash(root, [])
     for (const record of trash) await removeEntryFiles(root, record.entry)
   })
+}
+
+/** One reusable cached generation, decoded back into result images. */
+export interface CachedGeneration {
+  id: string
+  createdAt: number
+  images: GeneratedImage[]
+}
+
+/**
+ * Find the newest saved generation with the same input hash and load its bytes.
+ * Missing/corrupt files count as a cache miss so the task just regenerates.
+ * Trash records are not in index.json, so trashed images are never reused.
+ */
+export async function findCachedGeneration(cacheKey: string): Promise<CachedGeneration | undefined> {
+  if (cacheKey === '') return undefined
+  const root = imageDataRoot()
+  const entries = await readIndex(root)
+  for (const entry of entries) {
+    if (entry.cacheKey !== cacheKey) continue
+    const images: GeneratedImage[] = []
+    let complete = true
+    for (const image of entry.images) {
+      try {
+        const data = await fs.readFile(path.join(imagesDir(root), image.file))
+        images.push({
+          b64: data.toString('base64'),
+          mime: image.mime,
+          ...image.revisedPrompt === undefined ? {} : { revisedPrompt: image.revisedPrompt },
+          ...image.durationMs === undefined ? {} : { durationMs: image.durationMs },
+          ...image.width === undefined ? {} : { width: image.width },
+          ...image.height === undefined ? {} : { height: image.height },
+          ...image.model === undefined ? {} : { model: image.model },
+          ...image.channelId === undefined ? {} : { channelId: image.channelId },
+          ...image.channel === undefined ? {} : { channel: image.channel },
+          ...image.upstream === undefined ? {} : { upstream: image.upstream },
+        })
+      } catch {
+        complete = false
+        break
+      }
+    }
+    if (complete && images.length > 0) return { id: entry.id, createdAt: entry.createdAt, images }
+  }
+  return undefined
 }
 
 /** Read one stored image file by its (validated) file name. */

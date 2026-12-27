@@ -44,6 +44,8 @@ export interface UpstreamConfig {
    * {@link IMAGE_FETCH_TIMEOUT_MS}.
    */
   downloadTimeoutMs?: number
+  /** Retry budget for one upstream call (runtime selects 1 per key when rotating a key pool). */
+  retryMaxAttempts?: number
 }
 
 /** A generation failure with a user-presentable message. */
@@ -84,7 +86,7 @@ const TRANSIENT_RETRY_BASE_DELAY_MS = 1_500
  * gets before the task fails. The caller's cancellation always wins: an
  * aborted signal rethrows the in-flight failure instead of sleeping past it.
  */
-async function withTransientRetry<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+async function withTransientRetry<T>(run: () => Promise<T>, signal?: AbortSignal, maxAttempts = TRANSIENT_RETRY_MAX_ATTEMPTS): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await run()
@@ -93,7 +95,7 @@ async function withTransientRetry<T>(run: () => Promise<T>, signal?: AbortSignal
         && signal?.aborted !== true
         && (error.code === 'upstream-unreachable'
           || (error.status !== undefined && TRANSIENT_RETRY_STATUSES.has(error.status)))
-      if (!retryable || attempt >= TRANSIENT_RETRY_MAX_ATTEMPTS) throw error
+      if (!retryable || attempt >= Math.max(1, maxAttempts)) throw error
       await waitForPoll(TRANSIENT_RETRY_BASE_DELAY_MS * attempt, signal)
     }
   }
@@ -1440,7 +1442,7 @@ async function generateCloudflareImage(
   const body = cloudflareRequestBody(model, request)
   const requestUrl = `${baseUrl.replace(/\/+$/, '')}/${model}`
   const settled = await Promise.allSettled(
-    Array.from({ length: count }, () => withTransientRetry(() => requestOneCloudflareImage(requestUrl, upstream, request, body, options.signal), options.signal)),
+    Array.from({ length: count }, () => withTransientRetry(() => requestOneCloudflareImage(requestUrl, upstream, request, body, options.signal), options.signal, upstream.retryMaxAttempts)),
   )
   return fanOutResult(settled, count)
 }
@@ -1855,7 +1857,7 @@ async function generateChatCompletionImages(
 ): Promise<GenerateResult> {
   const count = effectiveCount(request)
   const settled = await Promise.allSettled(
-    Array.from({ length: count }, () => withTransientRetry(() => requestOneChatImage(upstream, baseUrl, request, signal), signal)),
+    Array.from({ length: count }, () => withTransientRetry(() => requestOneChatImage(upstream, baseUrl, request, signal), signal, upstream.retryMaxAttempts)),
   )
   return fanOutResult(settled, count)
 }
@@ -2051,7 +2053,7 @@ async function generateGeminiImages(
 ): Promise<GenerateResult> {
   const count = effectiveCount(request)
   const settled = await Promise.allSettled(
-    Array.from({ length: count }, () => withTransientRetry(() => requestOneGeminiImage(upstream, baseUrl, request, signal), signal)),
+    Array.from({ length: count }, () => withTransientRetry(() => requestOneGeminiImage(upstream, baseUrl, request, signal), signal, upstream.retryMaxAttempts)),
   )
   return fanOutResult(settled, count)
 }
@@ -2118,10 +2120,10 @@ export async function generateImage(upstream: UpstreamConfig, request: GenerateR
     // ModelScope exposes Qwen models through the OpenAI-compatible image API,
     // not DashScope's native multimodal-generation contract.
     if (!isModelScopeInference(baseUrl) && isQwenImage(model) && (!namespace || dashscope)) {
-      return finalizeResult(await withTransientRetry(() => generateQwenImage(baseUrl, upstream, request, options), options.signal), request)
+      return finalizeResult(await withTransientRetry(() => generateQwenImage(baseUrl, upstream, request, options), options.signal, upstream.retryMaxAttempts), request)
     }
     if (isMiniMaxImage(model) && (!namespace || /^minimax\//i.test(model) || minimax)) {
-      return finalizeResult(await withTransientRetry(() => generateMiniMaxImage(baseUrl, upstream, request, options), options.signal), request)
+      return finalizeResult(await withTransientRetry(() => generateMiniMaxImage(baseUrl, upstream, request, options), options.signal, upstream.retryMaxAttempts), request)
     }
     if (request.mode === 'edit' && isZhipuImage(wireModel(request))) {
       throw new ImageGenError('智谱 GLM-Image 当前仅支持文生图，请切换到文生图模式或选择支持图生图的模型', 'edit-unsupported')
@@ -2135,7 +2137,7 @@ export async function generateImage(upstream: UpstreamConfig, request: GenerateR
   const params = effectiveParams(request, requestUpstream)
   const count = effectiveCount(request)
   const settled = await Promise.allSettled(
-    Array.from({ length: count }, () => withTransientRetry(() => requestOneImage(baseUrl, requestUpstream, request, params, options.signal), options.signal)),
+    Array.from({ length: count }, () => withTransientRetry(() => requestOneImage(baseUrl, requestUpstream, request, params, options.signal), options.signal, requestUpstream.retryMaxAttempts)),
   )
   return finalizeResult(fanOutResult(settled, count), request)
 }

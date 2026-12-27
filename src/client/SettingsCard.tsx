@@ -65,6 +65,8 @@ export interface ImageGenSettings {
   downloadTimeoutSeconds?: number
   /** Host-wide generation concurrency (1-8). */
   queueConcurrency?: number
+  /** Reuse an identical completed generation from history instead of calling upstream again. */
+  generationCache?: boolean
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover?: boolean
   storageEnabled?: boolean
@@ -108,6 +110,7 @@ export interface ImageGenSettingsCardState extends CardShell {
   localStoragePath: CardFieldState
   downloadTimeoutSeconds: CardFieldState
   queueConcurrency: CardFieldState
+  generationCache: CardFieldState
   sidebarTakeover: CardFieldState
   storageEnabled: CardFieldState
   storageEndpoint: CardFieldState
@@ -174,6 +177,7 @@ export class ImageGenSettingsCardController {
       textField('localStoragePath'),
       numberField('downloadTimeoutSeconds', { min: 10, max: 600 }),
       numberField('queueConcurrency', { min: 1, max: 8 }),
+      booleanField('generationCache'),
       booleanField('sidebarTakeover'),
       booleanField('storageEnabled'),
       textField('storageEndpoint'),
@@ -216,6 +220,7 @@ export class ImageGenSettingsCardController {
       localStoragePath: this.form.field('localStoragePath'),
       downloadTimeoutSeconds: this.form.field('downloadTimeoutSeconds'),
       queueConcurrency: this.form.field('queueConcurrency'),
+      generationCache: this.form.field('generationCache'),
       sidebarTakeover: this.form.field('sidebarTakeover'),
       storageEnabled: this.form.field('storageEnabled'),
       storageEndpoint: this.form.field('storageEndpoint'),
@@ -1014,6 +1019,18 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
           {...state.queueConcurrency}
           onEdit={(text) => { props.edit('queueConcurrency', text) }}
           onReset={() => { props.resetField('queueConcurrency') }}
+        />
+        <BooleanField
+          id="dsh-imagegen-settings-generation-cache"
+          label={t('settings.generationCache')}
+          hint={t('settings.generationCacheHint')}
+          inheritLabel={t('settings.inherit')}
+          onLabel={t('settings.on')}
+          offLabel={t('settings.off')}
+          {...fieldProps}
+          {...state.generationCache}
+          onEdit={(text) => { props.edit('generationCache', text) }}
+          onReset={() => { props.resetField('generationCache') }}
         />
       </SettingsGroup>
 
@@ -2058,6 +2075,7 @@ function ChannelEditor(props: {
               {showKey ? t('channels.hideKey') : t('channels.showKey')}
             </button>
           </div>
+          <p className={css.fieldHint}>{t('channels.multiKeyHint')}</p>
         </div>
 
         <div className={css.editorDivider} />

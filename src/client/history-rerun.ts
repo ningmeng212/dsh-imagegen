@@ -22,6 +22,8 @@ export function buildHistoryRerunRequest(
   const request: GenerateRequest = {
     mode: entry.mode,
     model: target.model,
+    // A history rerun is an explicit request for a fresh upstream generation.
+    noCache: true,
     prompt: entry.prompt,
     size: entry.size,
     quality: entry.quality,

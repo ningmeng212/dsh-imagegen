@@ -3269,6 +3269,156 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
   filter: brightness(1.06);
 }
 
+.promptEditorHistoryToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.promptEditorHistoryToggle:hover,
+.promptEditorHistoryToggle[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.promptHistory {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 160px;
+  padding: 10px 12px;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.promptHistoryHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.promptHistoryHint {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promptHistoryAction {
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-layer-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.promptHistoryAction:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.promptHistoryAction:disabled { opacity: 0.55; cursor: default; }
+
+.promptHistoryList {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 2px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.promptHistoryItem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  padding: 9px 10px;
+  background: var(--dsw-alias-bg-layer-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+}
+
+.promptHistoryText {
+  grid-column: 1 / -1;
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.promptHistoryMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-self: center;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.promptHistoryActions { display: flex; gap: 6px; }
+
+.promptHistoryUse,
+.promptHistoryRemove {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.promptHistoryUse {
+  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-base));
+  background: var(--dsw-alias-brand-primary);
+  border: 1px solid var(--dsw-alias-brand-primary);
+}
+
+.promptHistoryRemove {
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.promptHistoryUse:disabled,
+.promptHistoryRemove:disabled { opacity: 0.55; cursor: default; }
+
+.promptHistoryEmpty,
+.promptHistoryError {
+  margin: auto 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.promptHistoryError { color: var(--dsw-alias-label-danger, #d95c5c); }
+
 .promptFooter {
   display: flex;
   align-items: center;
@@ -3659,8 +3809,25 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
   pointer-events: none;
 }
 
-.ecommerceTaskCard .imageCard:has([data-generation-duration]) .ecommerceTaskActions {
+.ecommerceTaskCard .imageCard:has([data-generation-duration]) .ecommerceTaskActions,
+.ecommerceTaskCard .imageCard:has([data-generation-cached]) .ecommerceTaskActions {
   bottom: 32px;
+}
+
+.generationCached {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 1;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(15 18 24 / 78%);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .image {

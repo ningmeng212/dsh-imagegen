@@ -35,11 +35,12 @@ import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mime
 import { buildFilePreview } from './file-preview.ts'
 import { listTemplates, readTemplateImage, refreshTemplates, sampleTemplates } from './templates-store.ts'
 import { addTemplateFavorite, listTemplateFavorites, removeTemplateFavorite } from './template-favorites.ts'
+import { clearPromptHistory, listPromptHistory, recordPromptHistory, removePromptHistory } from './prompt-history-store.ts'
 import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -188,6 +189,13 @@ export interface ImageGenRoutesDeps {
     list: () => Promise<TemplateFavorite[]>
     add: (sourceId: string, item: TemplateFavorite['case']) => Promise<TemplateFavorite[]>
     remove: (key: string) => Promise<TemplateFavorite[]>
+  }
+  /** Overrideable prompt-version backend, primarily for host integration tests. */
+  promptHistory?: {
+    list: () => Promise<PromptVersion[]>
+    record: (input: PromptVersionInput) => Promise<PromptVersion[]>
+    remove: (id: string) => Promise<PromptVersion[]>
+    clear: () => Promise<void>
   }
   /** Resolve the redacted ImgBB setting on the host only. */
   resolveShareKey?: () => string
@@ -684,6 +692,12 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     list: listTemplateFavorites,
     add: addTemplateFavorite,
     remove: removeTemplateFavorite,
+  }
+  const promptHistory = deps.promptHistory ?? {
+    list: listPromptHistory,
+    record: recordPromptHistory,
+    remove: removePromptHistory,
+    clear: clearPromptHistory,
   }
   const resolvePrompt: (override?: PromptEndpointOverride) => PromptEndpoint = deps.resolvePrompt
     ?? (() => ({ apiUrl: '', apiKey: '', model: '', origin: 'none' }))
@@ -2469,6 +2483,73 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           'cache-control': 'private, max-age=86400',
         })
         res.end(found.data)
+      },
+    },
+    // -------------------------------------------- prompt versions: list
+    {
+      kind: 'exact',
+      path: PROMPT_HISTORY_API.list,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        try {
+          writeJson(res, 200, { ok: true, versions: await promptHistory.list() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // --------------------------------------------- prompt versions: add
+    {
+      kind: 'exact',
+      path: PROMPT_HISTORY_API.add,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const text = typeof body?.text === 'string' ? body.text.trim() : ''
+        if (text === '') {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-invalid', message: 'prompt text is required' })
+          return
+        }
+        const model = typeof body?.model === 'string' && body.model.trim() !== '' ? body.model.trim() : undefined
+        const mode = typeof body?.mode === 'string' && body.mode.trim() !== '' ? body.mode.trim() : undefined
+        try {
+          writeJson(res, 200, { ok: true, versions: await promptHistory.record({ text, ...model === undefined ? {} : { model }, ...mode === undefined ? {} : { mode } }) })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ------------------------------------------ prompt versions: remove
+    {
+      kind: 'exact',
+      path: PROMPT_HISTORY_API.remove,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const id = typeof body?.id === 'string' ? body.id.trim() : ''
+        if (id === '') {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-invalid', message: 'prompt version id is required' })
+          return
+        }
+        try {
+          writeJson(res, 200, { ok: true, versions: await promptHistory.remove(id) })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ------------------------------------------- prompt versions: clear
+    {
+      kind: 'exact',
+      path: PROMPT_HISTORY_API.clear,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        try {
+          await promptHistory.clear()
+          writeJson(res, 200, { ok: true, versions: [] })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-failed', message: messageOf(error) })
+        }
       },
     },
     // ------------------------------------------ template favorites: list

@@ -346,6 +346,33 @@ export const TEMPLATE_FAVORITES_API = {
   remove: '/api/dsh-imagegen/templates/favorites/remove',
 } as const
 
+/** Same-origin route family for saved prompt versions (host-persisted). */
+export const PROMPT_HISTORY_API = {
+  list: '/api/dsh-imagegen/prompt-versions/list',
+  add: '/api/dsh-imagegen/prompt-versions/add',
+  remove: '/api/dsh-imagegen/prompt-versions/remove',
+  clear: '/api/dsh-imagegen/prompt-versions/clear',
+} as const
+
+/** One persisted prompt version. */
+export interface PromptVersion {
+  id: string
+  text: string
+  createdAt: number
+  lastUsedAt: number
+  /** Number of generations that used this exact prompt. */
+  uses: number
+  model?: string
+  mode?: string
+}
+
+/** Input accepted when a prompt is used or manually saved. */
+export interface PromptVersionInput {
+  text: string
+  model?: string
+  mode?: string
+}
+
 /** One prompt-template library source (a tab in the library overlay). */
 export interface TemplateSourceMeta {
   /** Stable source id: snapshot dir name, image-cache dir, and request key. */
@@ -1211,6 +1238,8 @@ export interface GenerateRequest extends EcommerceTaskMeta, IterationMeta {
   comparisonModels?: string[]
   /** Optional canvas lineage metadata. */
   canvas?: CanvasTaskMeta
+  /** Bypass the generation cache for this request (history reruns want fresh output). */
+  noCache?: boolean
 }
 
 /** One generated image, normalized host-side to base64 so the browser never
@@ -1233,6 +1262,10 @@ export interface GeneratedImage {
   revisedPrompt?: string
   /** Producing generation's elapsed time, excluding queue wait and history writes. */
   durationMs?: number
+  /** True when the result was reused from an earlier identical generation. */
+  cached?: boolean
+  /** History entry whose image bytes were reused for this result. */
+  cachedFrom?: string
 }
 
 /** Successful generate outcome. */
@@ -1401,6 +1434,10 @@ export interface HistoryImageRef {
   revisedPrompt?: string
   /** Producing generation's elapsed time; absent on older records and uploads. */
   durationMs?: number
+  /** True when this result was reused from an earlier identical generation. */
+  cached?: boolean
+  /** History entry whose image bytes were reused for this result. */
+  cachedFrom?: string
 }
 
 /** A saved generation as the browser consumes it (metadata + served images). */
@@ -1480,4 +1517,6 @@ export interface HistoryEntryInput extends EcommerceTaskMeta, IterationMeta {
   /** Model aliases included in the comparison run. */
   comparisonModels?: string[]
   canvas?: CanvasTaskMeta
+  /** Generation cache key (host-filled; never trusted from the client). */
+  cacheKey?: string
 }

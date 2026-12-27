@@ -9,15 +9,16 @@
  * counters and filters survive channel deletion.
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { generateImage, ImageGenError, validateEditReferences, type UpstreamConfig } from './engine.ts'
 import { detectImageMime } from './image-format.ts'
 import { SUBSCRIPTION_EDIT_REFERENCE_LIMIT } from './edit-reference-policy.ts'
 import { imageDimensions } from './image-dimensions.ts'
 import { vendorOf, type SubscriptionManager, type SubscriptionReferenceImage } from './subscription/manager.ts'
-import { appendHistory } from './history-store.ts'
+import { appendHistory, findCachedGeneration } from './history-store.ts'
+import { ApiKeyPool, parseApiKeys } from './api-key-pool.ts'
 import { GenerationTaskQueue } from './task-queue.ts'
-import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, SubscriptionProvider } from './protocol.ts'
+import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, PromptVersionInput, SubscriptionProvider } from './protocol.ts'
 
 /** A channel with its resolved API key (the settings doc holds the key
  *  separately so redacted reads never expose it). */
@@ -33,19 +34,29 @@ export interface ChannelsView {
   downloadTimeoutMs?: number
   /** Host-wide generation concurrency (1–8, default 4). */
   queueConcurrency?: number
+  /** Reuse a saved generation with identical inputs instead of calling the upstream again. */
+  cacheEnabled?: boolean
 }
 
 export interface HistorySink {
   append(entry: HistoryEntryInput): Promise<HistoryEntry[]>
 }
 
+/** Optional host sink that remembers the prompt each generation used. */
+export interface PromptSink {
+  record(input: PromptVersionInput): Promise<unknown>
+}
+
 export class ImageGenerationRuntime {
   readonly queue: GenerationTaskQueue
+  /** In-memory key rotation/cooldown state shared by every task on this host. */
+  readonly keyPool = new ApiKeyPool()
 
   constructor(
     private readonly resolve: () => ChannelsView,
     private readonly history: HistorySink = { append: appendHistory },
     private readonly subscriptions?: SubscriptionManager,
+    private readonly prompts?: PromptSink,
   ) {
     // Every task runs in parallel up to this small host-wide limit; a
     // four-model comparison fits within it in a single wave.
@@ -61,15 +72,51 @@ export class ImageGenerationRuntime {
     if (channel === undefined) {
       throw new ImageGenError('尚未配置任何渠道：请先打开「设置 → 生图配置」添加渠道并填写 API 地址与密钥', 'no-channels')
     }
+    if (request.prompt.trim() !== '') {
+      try { await this.prompts?.record({ text: request.prompt, model: request.model, mode: request.mode }) } catch { /* prompt history is best-effort */ }
+    }
     const started = performance.now()
     const createdAt = Date.now()
-    const generated = channel.auth === 'subscription' && channel.subscription !== undefined
-      ? { images: await this.generateSubscription(channel.subscription, request, signal) }
-      : await generateImage({ apiUrl: channel.apiUrl, apiKey: channel.apiKey, apiUrlFull: channel.apiUrlFull, editViaGenerations: channel.editViaGenerations, protocol: channel.protocol, preset: channel.preset, channelName: channel.name, extraBody: channel.extraBody, ...channel.watermark === false ? { watermark: false } : {}, ...channel.promptExtend === false ? { promptExtend: false } : {}, ...view.downloadTimeoutMs === undefined ? {} : { downloadTimeoutMs: view.downloadTimeoutMs } } satisfies UpstreamConfig, request, { signal })
-    const durationMs = Math.max(0, Math.round(performance.now() - started))
+    const cacheKey = view.cacheEnabled === true ? generationCacheKey(request, channel) : undefined
+    let cachedFrom: string | undefined
+    let generated: { images: GeneratedImage[] } | undefined
+    if (cacheKey !== undefined && request.noCache !== true) {
+      const cached = await findCachedGeneration(cacheKey)
+      if (cached !== undefined) {
+        cachedFrom = cached.id
+        generated = {
+          images: cached.images.map(image => ({
+            ...image,
+            cached: true,
+            cachedFrom: cached.id,
+            durationMs: 0,
+            model: request.model,
+            channelId: channel.id,
+            channel: channel.name,
+            upstream: request.upstream ?? request.model,
+          })),
+        }
+      }
+    }
+    if (generated === undefined) {
+      generated = channel.auth === 'subscription' && channel.subscription !== undefined
+        ? { images: await this.generateSubscription(channel.subscription, request, signal) }
+        : await this.generateWithKeyPool(channel, request, view, signal)
+    }
+    const durationMs = cachedFrom === undefined ? Math.max(0, Math.round(performance.now() - started)) : 0
     const result: GenerateResult = {
       ...generated,
-      images: generated.images.map(image => ({ ...image, durationMs, ...imageDimensions(Buffer.from(image.b64, 'base64')), model: request.model, channelId: channel.id, channel: channel.name, upstream: request.upstream ?? request.model })),
+      images: generated.images.map(image => ({
+        ...image,
+        durationMs: cachedFrom === undefined ? durationMs : 0,
+        ...imageDimensions(Buffer.from(image.b64, 'base64')),
+        model: request.model,
+        channelId: channel.id,
+        channel: channel.name,
+        upstream: request.upstream ?? request.model,
+        ...image.cached === true ? { cached: true } : {},
+        ...image.cachedFrom === undefined ? {} : { cachedFrom: image.cachedFrom },
+      })),
     }
     const historyId = randomUUID()
     result.images = result.images.map((image, index) => ({ ...image, historyId, historyImageIndex: index }))
@@ -85,6 +132,7 @@ export class ImageGenerationRuntime {
         detail: request.detail,
         n: request.n,
         images: result.images,
+        ...(cacheKey === undefined ? {} : { cacheKey }),
         ...(request.mode === 'edit' ? {
           parentId: request.parentId,
           parentImageIndex: request.parentImageIndex,
@@ -112,6 +160,45 @@ export class ImageGenerationRuntime {
     }
   }
 
+  /** Call the selected channel, rotating a multi-key pool on key/transient errors. */
+  private async generateWithKeyPool(channel: RuntimeChannel, request: GenerateRequest, view: ChannelsView, signal?: AbortSignal): Promise<GenerateResult> {
+    const keys = parseApiKeys(channel.apiKey)
+    const upstreamFor = (apiKey: string, retryMaxAttempts?: number): UpstreamConfig => ({
+      apiUrl: channel.apiUrl,
+      apiKey,
+      apiUrlFull: channel.apiUrlFull,
+      editViaGenerations: channel.editViaGenerations,
+      protocol: channel.protocol,
+      preset: channel.preset,
+      channelName: channel.name,
+      extraBody: channel.extraBody,
+      ...channel.watermark === false ? { watermark: false } : {},
+      ...channel.promptExtend === false ? { promptExtend: false } : {},
+      ...view.downloadTimeoutMs === undefined ? {} : { downloadTimeoutMs: view.downloadTimeoutMs },
+      ...retryMaxAttempts === undefined ? {} : { retryMaxAttempts },
+    })
+    if (keys.length <= 1) {
+      return await generateImage(upstreamFor(keys[0] ?? channel.apiKey), request, { signal })
+    }
+    const ordered = this.keyPool.order(channel.id, channel.apiKey)
+    let lastError: unknown
+    for (const key of ordered) {
+      if (signal?.aborted === true) throw signal.reason instanceof Error ? signal.reason : new ImageGenError('任务已取消', 'cancelled')
+      try {
+        return await generateImage(upstreamFor(key, 1), request, { signal })
+      } catch (error) {
+        lastError = error
+        const status = error instanceof ImageGenError ? error.status : undefined
+        this.keyPool.reportFailure(channel.id, key, status)
+        if (!shouldTryNextKey(error)) throw error
+      }
+    }
+    if (lastError instanceof ImageGenError) {
+      throw new ImageGenError(`${lastError.message}（已尝试 ${ordered.length} 个 API Key）`, lastError.code, lastError.status)
+    }
+    throw lastError instanceof Error ? lastError : new ImageGenError('上游请求失败', 'generate-failed')
+  }
+
   /** Generate images through one logged-in subscription account. */
   private async generateSubscription(provider: SubscriptionProvider, request: GenerateRequest, signal?: AbortSignal): Promise<GeneratedImage[]> {
     if (request.mask !== undefined) throw new ImageGenError('订阅渠道暂不支持原生遮罩，请选择支持 images/edits 遮罩的 API 渠道', 'mask-unsupported')
@@ -136,6 +223,50 @@ export class ImageGenerationRuntime {
       return [{ b64: row.b64_json, mime, ...row.revisedPrompt === undefined ? {} : { revisedPrompt: row.revisedPrompt } }]
     }))
   }
+}
+
+/** Whether a failure may be specific to one API key and worth trying another. */
+function shouldTryNextKey(error: unknown): boolean {
+  if (!(error instanceof ImageGenError)) return false
+  if (error.code === 'upstream-unreachable') return true
+  return error.status !== undefined && (error.status === 401 || error.status === 402 || error.status === 403 || error.status === 429
+    || error.status === 408 || error.status === 500 || error.status === 502 || error.status === 503 || error.status === 504
+    || error.status === 520 || error.status === 521 || error.status === 522 || error.status === 523 || error.status === 524)
+}
+
+/** Hash every input that changes what the upstream would draw. */
+export function generationCacheKey(request: GenerateRequest, channel: RuntimeChannel): string {
+  const digest = (value: string | undefined): string => value === undefined || value === ''
+    ? ''
+    : createHash('sha256').update(value).digest('hex')
+  const payload = {
+    v: 1,
+    mode: request.mode,
+    model: request.model,
+    upstream: request.upstream ?? request.model,
+    prompt: request.prompt,
+    size: request.size,
+    quality: request.quality,
+    detail: request.detail,
+    n: request.n,
+    toolOverrides: request.toolOverrides ?? [],
+    image: digest(request.image),
+    images: (request.images ?? []).map(image => digest(image)),
+    mask: digest(request.mask),
+    channel: {
+      apiUrl: channel.apiUrl,
+      apiUrlFull: channel.apiUrlFull === true,
+      editViaGenerations: channel.editViaGenerations === true,
+      protocol: channel.protocol ?? 'auto',
+      preset: channel.preset ?? '',
+      extraBody: channel.extraBody ?? {},
+      watermark: channel.watermark !== false,
+      promptExtend: channel.promptExtend !== false,
+    },
+    auth: channel.auth ?? 'api-key',
+    subscription: channel.subscription ?? '',
+  }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 }
 
 /** Decode the request's data-URL references into subscription wire images. */
