@@ -1,0 +1,41 @@
+.dialog {
+  --paper: #fffdfa;
+  --ink: #272019;
+  --muted: #67574a;
+  --accent: #b64b28;
+  --line: #e6d8cd;
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: light;
+  font: 15px/1.45 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 24px 80px #33241c30;
+}
+.dialog::backdrop { background: #2a1d1755; }
+.content { padding: clamp(16px, 4vw, 26px); }
+.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.top h2 { margin: 0; font-size: clamp(20px, 4.5vw, 26px); font-weight: 800; letter-spacing: -.02em; }
+.hint { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.close { display: grid; place-items: center; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.close:hover { background: #f7ede5; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 18px 0 10px; }
+.grid label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.grid label:nth-child(3) { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr) 44px; align-items: center; gap: 10px; }
+.grid select, .grid input[type="range"] { width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); font: inherit; }
+.grid select { padding: 0 8px; }
+.grid input[type="range"] { border: 0; padding: 0; accent-color: var(--accent); }
+.qualityValue { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+.dimensions { margin: 10px 0 0; padding: 9px 11px; border-radius: 9px; background: #faf2eb; font-size: 13px; }
+.error { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: #fdecec; color: #8b1d1d; font-size: 13px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
+.secondary { background: #fff; color: var(--ink); }
+.primary { background: var(--accent); border-color: var(--accent) !important; color: #fff; font-weight: 600; }
+.primary:disabled { opacity: .55; cursor: default; }
+@media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }

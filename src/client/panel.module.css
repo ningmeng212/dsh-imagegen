@@ -996,6 +996,34 @@ html[data-dsh-imagegen-sidebar-takeover] [data-dsh-imagegen-brand-empty][data-is
 }
 
 .diagnosticsEmpty { margin: 0; padding: 18px 12px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.6; }
+.diagnosticsSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.diagnosticsSummaryHead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.diagnosticsSummaryHead strong { color: var(--dsw-alias-label-primary); font-size: 12px; }
+.diagnosticsSummaryRow { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.diagnosticsSummaryLabel { color: var(--dsw-alias-label-tertiary); flex: none; }
+.diagnosticsSummaryChips { display: flex; flex-wrap: wrap; gap: 4px; }
+.diagnosticsSummaryChip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.diagnosticsSummaryChip[data-diagnostics-failed] { color: var(--dsw-alias-label-error); font-weight: 600; }
+.diagnosticsRecentList { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.diagnosticsRecentFailure { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .diagnosticsRows { min-height: 0; overflow-y: auto; padding: 6px; }
 
 .diagnosticsRow {

@@ -5,7 +5,7 @@ import { Plus, X, ChevronLeft, ChevronRight, ImagePlus, ClipboardPaste, ScanText
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Select } from './Select.tsx'
 import { tt } from './helpers.ts'
-import { clipboardImageFiles, EDIT_REFERENCE_LIMIT, type EditReference, type ReferencePasteResult } from './reference-images.ts'
+import { clipboardImageFiles, EDIT_REFERENCE_LIMIT, REFERENCE_INPUT_ACCEPT, type EditReference, type ReferencePasteResult } from './reference-images.ts'
 import css from './reference-images.module.css'
 
 export function ReferenceImages(props: {
@@ -115,7 +115,7 @@ export function ReferenceImages(props: {
       <p className={css.limits}>{tt('edit.limits', { count: limit })}</p>
       {props.notice ? <p className={css.notice} role="status">{props.notice}</p> : null}
       {pasteMessage ? <p className={css.notice} role="status">{pasteMessage}</p> : null}
-      <input ref={input} className={css.file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" aria-label={tt('edit.uploadMultiple')} onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+      <input ref={input} className={css.file} type="file" multiple accept={REFERENCE_INPUT_ACCEPT} aria-label={tt('edit.uploadMultiple')} onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
     </section>
     {preview ? createPortal(<div className={css.overlay} data-edit-reference-preview="" onClick={close} onKeyDown={event => event.stopPropagation()}>
       <section ref={dialog} className={css.preview} tabIndex={-1} role="dialog" aria-modal="true" aria-label={tt('edit.referencePreview')} onClick={event => event.stopPropagation()}>

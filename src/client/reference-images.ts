@@ -6,6 +6,10 @@ import { tt } from './helpers.ts'
 
 export { EDIT_REFERENCE_LIMIT, EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES } from '../edit-reference-policy.ts'
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const CONVERTIBLE_TYPES = new Set(['image/avif', 'image/heic', 'image/heif'])
+const CONVERTIBLE_EXTENSION = /\.(?:avif|heic|heif)$/i
+/** File-picker filter shared by every edit-reference upload surface. */
+export const REFERENCE_INPUT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/heic,image/heif,.avif,.heic,.heif'
 export interface EditReference { id: string; name: string; dataUrl: string; bytes: number; parentId?: string; parentImageIndex?: number }
 export type ReferencePasteResult = 'added' | 'empty' | 'cancelled'
 
@@ -31,11 +35,50 @@ export async function readClipboardImageFiles(clipboard: Pick<Clipboard, 'read'>
   if (typeof clipboard?.read !== 'function') throw new Error(tt('edit.pasteUnavailable'))
   const items = await clipboard.read()
   return Promise.all(items.flatMap((item, index) => {
-    const type = item.types.find(type => IMAGE_TYPES.has(type))
+    const type = item.types.find(type => IMAGE_TYPES.has(type) || CONVERTIBLE_TYPES.has(type))
     if (type === undefined) return []
     const extension = type === 'image/jpeg' ? 'jpg' : type.slice('image/'.length)
     return [item.getType(type).then(blob => new File([blob], `clipboard-${index + 1}.${extension}`, { type }))]
   }))
+}
+
+/** Whether a picked file can become a reference: directly or after decoding. */
+export function isReferenceCandidate(file: Pick<File, 'type' | 'name'>): boolean {
+  return IMAGE_TYPES.has(file.type) || CONVERTIBLE_TYPES.has(file.type) || CONVERTIBLE_EXTENSION.test(file.name)
+}
+
+/**
+ * HEIC/HEIF/AVIF are common phone gallery formats but the Images API and our
+ * base64 envelope expect PNG/JPEG/WEBP/GIF. Decode with the browser's own codec
+ * (AVIF is built in; HEIC works wherever the platform decodes it) and
+ * re-encode as JPEG before the normal size-limit checks.
+ */
+async function normalizeReferenceFile(file: File): Promise<File> {
+  if (IMAGE_TYPES.has(file.type)) return file
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    const width = image.naturalWidth
+    const height = image.naturalHeight
+    if (width === 0 || height === 0) throw new Error('image decode failed')
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (context === null) throw new Error('canvas unavailable')
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+    context.drawImage(image, 0, 0, width, height)
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(result => { result === null ? reject(new Error('image encode failed')) : resolve(result) }, 'image/jpeg', 0.92)
+    })
+    const name = file.name.replace(/\.[^.]+$/, '') + '.jpg'
+    return new File([blob], name, { type: 'image/jpeg' })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 function readFile(file: File): Promise<string> {
@@ -82,7 +125,7 @@ export function useEditReferences(onError: (message: string | null) => void, max
       if (version !== epoch.current) return
       const warnings = new Set<string>()
       const valid = incoming.filter(file => {
-        if (!IMAGE_TYPES.has(file.type) || file.size > EDIT_REFERENCE_MAX_BYTES || file.size === 0) {
+        if (!isReferenceCandidate(file) || file.size > EDIT_REFERENCE_MAX_BYTES || file.size === 0) {
           warnings.add(tt('edit.invalidFiles'))
           return false
         }
@@ -91,18 +134,24 @@ export function useEditReferences(onError: (message: string | null) => void, max
       const limit = maxImages()
       const slots = Math.max(0, limit - current.current.length)
       if (valid.length > slots) warnings.add(tt('edit.limitReached', { count: limit }))
-      let bytes = current.current.reduce((sum, image) => sum + image.bytes, 0)
-      const candidates = valid.slice(0, slots).filter(file => {
-        if (bytes + file.size > EDIT_REFERENCE_TOTAL_BYTES) { warnings.add(tt('edit.totalTooLarge')); return false }
-        bytes += file.size
-        return true
-      })
-      const loaded = await Promise.allSettled(candidates.map(readFile))
+      const candidates = valid.slice(0, slots)
+      const loaded = await Promise.allSettled(candidates.map(async file => {
+        const normalized = await normalizeReferenceFile(file)
+        if (normalized.size === 0 || normalized.size > EDIT_REFERENCE_MAX_BYTES) throw new Error('invalid-size')
+        return { file: normalized, dataUrl: await readFile(normalized) }
+      }))
       if (version !== epoch.current) return
       const additions: EditReference[] = []
+      let bytes = current.current.reduce((sum, image) => sum + image.bytes, 0)
       loaded.forEach((result, index) => {
-        if (result.status === 'rejected') { warnings.add(tt('edit.readFailed')); return }
-        additions.push({ id: `edit-ref-${++nextId.current}`, dataUrl: result.value, name: candidates[index]!.name, bytes: candidates[index]!.size })
+        if (result.status === 'rejected') {
+          warnings.add(result.reason instanceof Error && result.reason.message === 'invalid-size' ? tt('edit.invalidFiles')
+            : candidates[index] !== undefined && !IMAGE_TYPES.has(candidates[index]!.type) ? tt('edit.unsupportedFormat') : tt('edit.readFailed'))
+          return
+        }
+        if (bytes + result.value.file.size > EDIT_REFERENCE_TOTAL_BYTES) { warnings.add(tt('edit.totalTooLarge')); return }
+        bytes += result.value.file.size
+        additions.push({ id: `edit-ref-${++nextId.current}`, dataUrl: result.value.dataUrl, name: result.value.file.name, bytes: result.value.file.size })
       })
       commit([...current.current, ...additions])
       if (warnings.size > 0) report.current([...warnings].join(' '))

@@ -20,7 +20,7 @@ import { readHistorySelection, writeHistorySelection } from './history-selection
 import { newStudioRun, orderedStudioChoices, readStudioRuns, replaceStudioSlot, slotsForTask, studioRetryRequest, studioTaskIds, writeStudioRuns, type StudioRun, type StudioRuns, type StudioSlot } from './studio-state.ts'
 import { MaskEditor } from './MaskEditor.tsx'
 import { createPortal } from 'react-dom'
-import { Bell, BellOff, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Button, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -75,9 +75,13 @@ import { Select } from './Select.tsx'
 import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
 import { UsageCostDialog } from './UsageCostDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
+import { ImageExportDialog } from './ImageExportDialog.tsx'
+import { summarizeDiagnostics, type DiagnosticsSelfCheck } from './diagnostics-summary.ts'
+import { buildHistoryRerunRequest, historyEntriesToRerun } from './history-rerun.ts'
+import { createZipStore } from '../zip-store.ts'
 import { completionNotifyPermission, readCompletionNotifyPreference, requestCompletionNotifyPermission, showCompletionNotification, writeCompletionNotifyPreference } from './notify.ts'
 import { ResultSheet } from './ResultSheet.tsx'
-import { downloadImage, downloadUrl } from './result-board.ts'
+import { downloadBlob, downloadImage, downloadUrl, imageExtension } from './result-board.ts'
 import css from './panel.module.css'
 import resultCss from './studio-results.module.css'
 
@@ -977,6 +981,9 @@ export function ImageGenPanel(props: {
   const setImages = (next: GeneratedImage[]): void => { setImagesForMode(generationMode, next) }
   const [privacyMode, setPrivacyMode] = useState(false)
   const [imageMenu, setImageMenu] = useState<{ x: number; y: number; groups: ImageMenuGroup[] } | null>(null)
+  const [exportImage, setExportImage] = useState<GeneratedImage | null>(null)
+  const [rerunBusy, setRerunBusy] = useState(false)
+  const [batchExportBusy, setBatchExportBusy] = useState(false)
   const [copyNotice, setCopyNotice] = useState<'copied' | 'failed' | null>(null)
   const copyNoticeTimer = useRef<number>()
   useEffect(() => () => { if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current) }, [])
@@ -1024,6 +1031,7 @@ export function ImageGenPanel(props: {
         ],
         [
           { id: 'download', label: tt('download'), onSelect: () => { downloadImage(image, 'dsh-image') } },
+          { id: 'export', label: tt('export.menu'), onSelect: () => { setImageMenu(null); setExportImage(image) } },
         ],
       ],
     })
@@ -2815,6 +2823,117 @@ export function ImageGenPanel(props: {
     setHistorySelectMode(false)
   }
 
+  /** Resubmit one saved run with its model, parameters, prompt and references. */
+  const rerunHistoryGroup = async (group: HistoryGroup): Promise<void> => {
+    if (rerunBusy) return
+    const entries = historyEntriesToRerun(group)
+    const primary = entries[0]
+    if (primary === undefined) return
+    const mode = primary.mode
+    const targetGroups = mode === 'edit' ? editModelGroups : modelGroups
+    const targets = entries.flatMap(entry => {
+      const choice = resolveModelChoice(targetGroups, { channelId: entry.channelId ?? '', model: entry.model }, defaultChannelId)
+      return choice.model === entry.model && choice.model !== '' ? [{ entry, choice }] : []
+    })
+    if (targets.length !== entries.length) {
+      setError(tt('history.rerunUnavailable'))
+      return
+    }
+    if (!targets.every(target => channelReady(target.choice.channelId))) {
+      openSettingsGuide('generation')
+      return
+    }
+    setRerunBusy(true)
+    setError(null)
+    try {
+      const refsFor = async (entry: HistoryEntry): Promise<GeneratedImage[]> => {
+        if (entry.mode !== 'edit') return []
+        const refs = entry.refs?.length ? entry.refs : entry.parentId
+          ? history.find(item => item.id === entry.parentId)?.images.slice(entry.parentImageIndex ?? 0, (entry.parentImageIndex ?? 0) + 1) ?? []
+          : []
+        return historyImagesToGenerated(refs).catch(() => [])
+      }
+      const restoredRefs = await Promise.all(entries.map(refsFor))
+      if (mode === 'edit') {
+        const referenceLimit = Math.min(...targets.map(target => referenceLimitForChoice(target.choice)))
+        for (const refs of restoredRefs) {
+          if (refs.length === 0) {
+            setError(tt('iteration.missing'))
+            return
+          }
+          if (refs.length > referenceLimit) {
+            setError(tt('edit.modelLimit', { count: referenceLimit }))
+            return
+          }
+        }
+      }
+      applyHistorySettings(group)
+      if (mode === 'edit') {
+        const first = primary
+        editReferences.restore(restoredRefs[0]!.map((image, index) => ({
+          dataUrl: srcOf(image),
+          name: refNameForIndex(first.refName, index),
+          bytes: Math.floor(image.b64.length * 3 / 4),
+          ...(index === 0 ? { parentId: first.parentId, parentImageIndex: first.parentImageIndex } : {}),
+        })))
+      }
+      const comparisonId = newComparisonId()
+      const comparisonModels = targets.length > 1 ? targets.map(target => target.choice.model) : undefined
+      const viewRequestId = beginResultNavigation(mode)
+      pendingHistoryRestores.current.delete(mode)
+      setHistoryIdForMode(mode, null)
+      setGalleryIds(previous => ({ ...previous, [mode]: null }))
+      setComparison(null)
+      const submitted = await Promise.all(targets.map((target, index) => api.taskSubmit(buildHistoryRerunRequest(
+        target.entry,
+        { model: target.choice.model, channelId: target.choice.channelId },
+        {
+          referenceImages: restoredRefs[index]!.map(srcOf),
+          comparisonId,
+          comparisonModels,
+          preserveProvenance: targets.length === 1,
+        },
+      ))))
+      for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
+      setTasks(previous => [...submitted, ...previous.filter(item => !submitted.some(task => task.id === item.id))])
+      if (viewRequestId === historyViewRequestRef.current) {
+        goToHistoryPage(1)
+        setStudioRuns(previous => ({ ...previous, [mode]: newStudioRun(comparisonId, mode, primary.prompt, submitted) }))
+      }
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setRerunBusy(false)
+    }
+  }
+
+  const fetchImageBytes = async (url: string): Promise<Uint8Array> => {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return new Uint8Array(await response.arrayBuffer())
+  }
+
+  const exportSelectedHistoryZip = async (): Promise<void> => {
+    if (batchExportBusy) return
+    const entries = historyGroups.filter(group => selectedHistoryGroups.has(group.key)).flatMap(group => allGroupEntries(group))
+    const images = entries.flatMap(entry => entry.images.map((image, index) => ({ entry, image, index })))
+    if (images.length === 0) return
+    setBatchExportBusy(true)
+    setError(null)
+    try {
+      const files = await Promise.all(images.map(async ({ entry, image, index }) => ({
+        name: `${entry.model.replace(/[^a-zA-Z0-9._-]+/g, '-')}-${entry.id.slice(0, 8)}-${index + 1}.${imageExtension(image.mime)}`,
+        data: await fetchImageBytes(image.url),
+      })))
+      const zip = createZipStore(files)
+      downloadBlob(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }), `dsh-imagegen-history-${new Date().toISOString().slice(0, 10)}.zip`)
+    } catch (caught) {
+      setError(tt('history.exportZipFailed', { error: errorMessage(caught) }))
+    } finally {
+      setBatchExportBusy(false)
+    }
+  }
+
   const toggleHistoryGroupSelection = (key: string): void => {
     setSelectedHistoryGroups(previous => {
       const next = new Set(previous)
@@ -3152,6 +3271,27 @@ export function ImageGenPanel(props: {
     })
   }
 
+  const exportSelectedGalleryZip = async (): Promise<void> => {
+    if (batchExportBusy) return
+    const entries = gallery.filter(entry => selectedGalleryIds.has(entry.id))
+    const images = entries.flatMap(entry => entry.images.map((image, index) => ({ entry, image, index })))
+    if (images.length === 0) return
+    setBatchExportBusy(true)
+    setError(null)
+    try {
+      const files = await Promise.all(images.map(async ({ entry, image, index }) => ({
+        name: `gallery-${entry.id.slice(0, 8)}-${index + 1}.${imageExtension(image.mime)}`,
+        data: await fetchImageBytes(image.url),
+      })))
+      const zip = createZipStore(files)
+      downloadBlob(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }), `dsh-imagegen-gallery-${new Date().toISOString().slice(0, 10)}.zip`)
+    } catch (caught) {
+      setError(tt('gallery.exportZipFailed', { error: errorMessage(caught) }))
+    } finally {
+      setBatchExportBusy(false)
+    }
+  }
+
   // Prompt hard limit of the model the generate button will actually use
   // (mirrors handleGenerate's pick). Over the limit the counter turns red and
   // the button locks — the engine would fast-fail anyway, but the user sees
@@ -3473,6 +3613,19 @@ export function ImageGenPanel(props: {
         )}
         {historySelectMode ? null : <span className={css.historyActions}>
             {entry.images.length > 0 ? (
+              <button
+                type="button"
+                className={css.historyIconAction}
+                data-history-rerun=""
+                title={tt('history.rerun')}
+                aria-label={tt('history.rerun')}
+                disabled={rerunBusy}
+                onClick={() => { void rerunHistoryGroup(group) }}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </button>
+            ) : null}
+            {entry.images.length > 0 ? (
               <HistoryActionsMenu
                 versions={hasVersions ? { expanded, toggle: () => toggleHistoryGroupExpanded(group.key) } : undefined}
                 conversationBusy={conversationBusy}
@@ -3603,6 +3756,7 @@ export function ImageGenPanel(props: {
           <span>{tt('history.selectedGroups', { count: selectedHistoryGroups.size })}</span>
           <button type="button" onClick={selectVisibleHistoryGroups}>{tt('history.selectPage')}</button>
           <button type="button" disabled={selectedHistoryGroups.size === 0} onClick={clearHistorySelection}>{tt('history.selectNone')}</button>
+          <button type="button" disabled={batchExportBusy || selectedHistoryGroups.size === 0} onClick={() => { void exportSelectedHistoryZip() }}>{batchExportBusy ? tt('export.working') : tt('history.exportSelected')}</button>
           <button type="button" data-danger disabled={selectedHistoryGroups.size === 0} onClick={() => { void deleteSelectedHistoryGroups() }}>{tt('history.deleteSelected')}</button>
         </div>
       ) : null}
@@ -4546,6 +4700,7 @@ export function ImageGenPanel(props: {
                     {tt('gallery.folderMove')}
                   </button>
                   <button type="button" className={css.galleryBulkButton} onClick={downloadGalleryImages}>{tt('gallery.downloadSelected')}</button>
+                  <button type="button" className={css.galleryBulkButton} disabled={batchExportBusy} onClick={() => { void exportSelectedGalleryZip() }}>{batchExportBusy ? tt('export.working') : tt('gallery.exportZip')}</button>
                   <button type="button" className={css.galleryBulkButton} onClick={exportGalleryJson}>{tt('gallery.exportJson')}</button>
                   <button type="button" className={css.gallerySelectionClear} onClick={clearGallerySelection}>{tt('gallery.selectionClear')}</button>
                 </section>
@@ -5047,6 +5202,9 @@ export function ImageGenPanel(props: {
                   <button type="button" className={css.lightboxEdit} onClick={addPreviewToEdit}>
                     {tt('preview.addToEdit')}
                   </button>
+                  <button type="button" className={css.lightboxEdit} data-export-image="" onClick={() => { setExportImage(previewImage) }}>
+                    {tt('export.menu')}
+                  </button>
                   <button
                     type="button"
                     className={css.lightboxDownload}
@@ -5064,6 +5222,7 @@ export function ImageGenPanel(props: {
 
       {active && statsOpen ? <HistoryStatsDialog entries={history} api={api} configured={shareConfigured} onClose={() => { setStatsOpen(false) }} /> : null}
       {active && costOpen ? <UsageCostDialog api={api} onClose={() => { setCostOpen(false) }} /> : null}
+      {active && exportImage !== null ? <ImageExportDialog image={exportImage} onClose={() => { setExportImage(null) }} /> : null}
       {active && trashOpen ? <TrashDialog api={api} onClose={() => { setTrashOpen(false) }} onChanged={async () => {
         const [entries, contents] = await Promise.all([api.historyList(), api.galleryContents()])
         syncHistory(entries)
@@ -5178,15 +5337,22 @@ function DiagnosticsPanel(props: {
   // Re-render on locale change, matching the rest of the panel.
   useImageGenLanguageTick()
   const [entries, setEntries] = useState<DiagnosticEntry[]>([])
+  const [summary, setSummary] = useState<DiagnosticsSelfCheck | null>(null)
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
 
   const reload = useCallback(async () => {
     setLoading(true)
     try {
-      setEntries(await props.api.diagnosticsList())
+      const [nextEntries, tasks] = await Promise.all([
+        props.api.diagnosticsList(),
+        props.api.taskList().catch(() => []),
+      ])
+      setEntries(nextEntries)
+      setSummary(summarizeDiagnostics(nextEntries, tasks))
     } catch {
       setEntries([])
+      setSummary(null)
     } finally {
       setLoading(false)
     }
@@ -5217,7 +5383,11 @@ function DiagnosticsPanel(props: {
   }, [])
 
   const copyAll = useCallback(async () => {
-    const text = entries.map(describe).join('\n\n')
+    const summaryText = summary === null ? '' : [
+      `self-check: ${summary.attempts} attempts, ${summary.failures} failed, success ${summary.successRate ?? 'n/a'}%, avg ${summary.averageDurationMs ?? 'n/a'}ms`,
+      `tasks: total ${summary.tasks.total}, active ${summary.tasks.active}, completed ${summary.tasks.completed}, failed ${summary.tasks.failed}, wait ${summary.tasks.averageWaitMs ?? 'n/a'}ms, run ${summary.tasks.averageRunMs ?? 'n/a'}ms`,
+    ].join('\n')
+    const text = [summaryText, ...entries.map(describe)].filter(part => part !== '').join('\n\n')
     try {
       await navigator.clipboard.writeText(text)
       setCopied(true)
@@ -5227,7 +5397,7 @@ function DiagnosticsPanel(props: {
       // as the source of truth rather than pretending the copy worked.
       setCopied(false)
     }
-  }, [entries, describe])
+  }, [entries, describe, summary])
 
   const clearAll = useCallback(async () => {
     try {
@@ -5255,6 +5425,53 @@ function DiagnosticsPanel(props: {
         </div>
       </header>
       <p className={css.diagnosticsHint}>{tt('diagnostics.hint')}</p>
+      {summary !== null && (summary.attempts > 0 || summary.tasks.total > 0) ? (
+        <section className={css.diagnosticsSummary} aria-label={tt('diagnostics.selfCheck')}>
+          <div className={css.diagnosticsSummaryHead}>
+            <strong>{tt('diagnostics.selfCheck')}</strong>
+            <span>{tt('diagnostics.attempts')} {summary.attempts}</span>
+            <span>{tt('diagnostics.failures')} {summary.failures}</span>
+            <span>{tt('diagnostics.successRate')} {summary.successRate === null ? '—' : `${summary.successRate}%`}</span>
+            <span>{tt('diagnostics.averageDuration')} {summary.averageDurationMs === null ? '—' : `${summary.averageDurationMs}ms`}</span>
+          </div>
+          {summary.byChannel.length > 0 ? (
+            <div className={css.diagnosticsSummaryRow} data-diagnostics-channels="">
+              <span className={css.diagnosticsSummaryLabel}>{tt('diagnostics.channels')}</span>
+              <div className={css.diagnosticsSummaryChips}>
+                {summary.byChannel.map(channel => (
+                  <span key={channel.channel} className={css.diagnosticsSummaryChip}>
+                    {channel.channel} · {tt('diagnostics.channelLine', { attempts: channel.attempts, failures: channel.failures })} · {channel.averageDurationMs === null ? '—' : `${channel.averageDurationMs}ms`}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className={css.diagnosticsSummaryRow} data-diagnostics-queue="">
+            <span className={css.diagnosticsSummaryLabel}>{tt('diagnostics.queue')}</span>
+            <div className={css.diagnosticsSummaryChips}>
+              <span className={css.diagnosticsSummaryChip}>{tt('diagnostics.queueTotal')} {summary.tasks.total}</span>
+              <span className={css.diagnosticsSummaryChip}>{tt('diagnostics.queueActive')} {summary.tasks.active}</span>
+              <span className={css.diagnosticsSummaryChip}>{tt('diagnostics.queueCompleted')} {summary.tasks.completed}</span>
+              <span className={css.diagnosticsSummaryChip} data-diagnostics-failed={summary.tasks.failed > 0 ? '' : undefined}>{tt('diagnostics.queueFailed')} {summary.tasks.failed}</span>
+              <span className={css.diagnosticsSummaryChip}>{tt('diagnostics.queueWait')} {summary.tasks.averageWaitMs === null ? '—' : `${summary.tasks.averageWaitMs}ms`}</span>
+              <span className={css.diagnosticsSummaryChip}>{tt('diagnostics.queueRun')} {summary.tasks.averageRunMs === null ? '—' : `${summary.tasks.averageRunMs}ms`}</span>
+            </div>
+          </div>
+          {summary.recentFailures.length > 0 ? (
+            <div className={css.diagnosticsSummaryRow} data-diagnostics-recent="">
+              <span className={css.diagnosticsSummaryLabel}>{tt('diagnostics.recentFailures')}</span>
+              <div className={css.diagnosticsRecentList}>
+                {summary.recentFailures.map(failure => (
+                  <span key={failure.id} className={css.diagnosticsRecentFailure}>
+                    {new Date(failure.at).toLocaleTimeString()} · {failure.phase} · {failure.channel !== '' ? failure.channel : tt('diagnostics.taskLabel')}
+                    {failure.model !== '' ? ` · ${failure.model}` : ''}{failure.message !== '' ? ` · ${failure.message}` : ''}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       {entries.length === 0 ? (
         <p className={css.diagnosticsEmpty}>{tt('diagnostics.empty')}</p>
       ) : (
