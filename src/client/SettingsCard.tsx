@@ -28,6 +28,7 @@ import { tt, errorMessage, type TranslateValues } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
 import { OPEN_IMAGE_GEN_CONFIG_EVENT, takeImageGenConfigSection } from './config-entry.tsx'
 import { Select, type SelectOption } from './Select.tsx'
+import { StorageUsagePanel } from './StorageUsagePanel.tsx'
 import { dockCommitBar } from './commit-bar.ts'
 import css from './settings-card.module.css'
 
@@ -468,6 +469,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
   const [presets, setPresets] = useState<PresetProviderView[]>([])
   const [presetError, setPresetError] = useState<string | null>(null)
   const [usage, setUsage] = useState<UsageCounters | null>(null)
+  const [storageUsageApi] = useState(() => new ImageGenApi())
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   useEffect(() => () => {
@@ -1529,6 +1531,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
         onEdit={(text) => { props.edit('sidebarTakeover', text) }}
         onReset={() => { props.resetField('sidebarTakeover') }}
       />
+      <StorageUsagePanel api={storageUsageApi} />
       </SettingsGroup>
       <div className={css.footer} ref={commitBarRef}>
         <span className={css.footerStatus} data-state={state.dirty ? 'dirty' : 'saved'} role="status">

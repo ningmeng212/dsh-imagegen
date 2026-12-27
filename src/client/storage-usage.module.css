@@ -1,0 +1,35 @@
+.panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.hint { margin: 3px 0 0; font-size: 12px; color: var(--dsw-alias-label-dimmed); }
+.headActions { display: flex; gap: 6px; align-items: center; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.button:disabled { opacity: .5; cursor: default; }
+.total { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.list { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.row { display: grid; grid-template-columns: minmax(56px, auto) 1fr auto auto; gap: 8px; align-items: center; font-size: 12px; }
+.label { color: var(--dsw-alias-label-primary); white-space: nowrap; }
+.bar { height: 6px; border-radius: 999px; background: var(--dsw-alias-border-l2); overflow: hidden; }
+.barFill { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--dsw-alias-brand-primary, #b64b28); }
+.value { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.files { color: var(--dsw-alias-label-dimmed); white-space: nowrap; }
+.path { margin: 0; font-size: 11px; color: var(--dsw-alias-label-dimmed); overflow-wrap: anywhere; }
+.empty { margin: 0; font-size: 12px; color: var(--dsw-alias-label-dimmed); }
+.error { margin: 0; padding: 7px 9px; border-radius: 7px; background: #fdecec; color: #8b1d1d; font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .row { grid-template-columns: minmax(48px, auto) 1fr auto; }
+  .files { display: none; }
+}

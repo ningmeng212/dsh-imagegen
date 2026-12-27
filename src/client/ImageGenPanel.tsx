@@ -20,7 +20,7 @@ import { readHistorySelection, writeHistorySelection } from './history-selection
 import { newStudioRun, orderedStudioChoices, readStudioRuns, replaceStudioSlot, slotsForTask, studioRetryRequest, studioTaskIds, writeStudioRuns, type StudioRun, type StudioRuns, type StudioSlot } from './studio-state.ts'
 import { MaskEditor } from './MaskEditor.tsx'
 import { createPortal } from 'react-dom'
-import { Bell, BellOff, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Button, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -49,7 +49,7 @@ import { PromptEditorDialog } from './PromptEditorDialog.tsx'
 import { ModelPicker, resolveModelChoice, type ModelPickerValue } from './ModelPicker.tsx'
 import { CompareDrawer } from './CompareDrawer.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
-import { HISTORY_CATEGORY_MAX_DEPTH, type DiagnosticEntry, type EcommerceRefRole, type GeneratedImage, type GenerateMode, type GenerateRequest, type GenerationTask, type GenerationTaskStatus, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryImageRef, type ProductSetDraft, type ProductSetSlot, type UpdateInfo } from '../protocol.ts'
+import { HISTORY_CATEGORY_MAX_DEPTH, type DiagnosticEntry, type EcommerceRefRole, type GeneratedImage, type GenerateMode, type GenerateRequest, type GenerationTask, type GenerationTaskStatus, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryImageRef, type ImageRecipe, type ImageRecipeInput, type ProductSetDraft, type ProductSetSlot, type UpdateInfo } from '../protocol.ts'
 import type { GalleryContents, GalleryFolder, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
 import { AGENT_IMAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-scope.ts'
@@ -78,6 +78,7 @@ import { TrashDialog } from './TrashDialog.tsx'
 import { ImageExportDialog } from './ImageExportDialog.tsx'
 import { QueueDialog } from './QueueDialog.tsx'
 import { PromptMatrixDialog } from './PromptMatrixDialog.tsx'
+import { RecipeDialog } from './RecipeDialog.tsx'
 import { MAX_PROMPT_MATRIX_OUTPUTS } from './prompt-matrix.ts'
 import { summarizeDiagnostics, type DiagnosticsSelfCheck } from './diagnostics-summary.ts'
 import { buildHistoryRerunRequest, historyEntriesToRerun } from './history-rerun.ts'
@@ -281,6 +282,18 @@ function dataUrlToFile(dataUrl: string, name: string): File {
   const bytes = new Uint8Array(binary.length)
   for (let offset = 0; offset < binary.length; offset += 1) bytes[offset] = binary.charCodeAt(offset)
   return new File([bytes], name, { type: match[1] })
+}
+
+function dataUrlByteLength(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',')
+  if (comma < 0) return 0
+  const b64 = dataUrl.slice(comma + 1)
+  const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0
+  return Math.max(0, Math.floor(b64.length * 3 / 4) - pad)
+}
+
+function dataUrlMime(dataUrl: string): string {
+  return /^data:([^;,]+);base64,/.exec(dataUrl)?.[1] ?? 'image/png'
 }
 
 /** Read intrinsic dimensions without changing the original preview. */
@@ -1211,8 +1224,9 @@ export function ImageGenPanel(props: {
   const [updateOpen, setUpdateOpen] = useState(false)
   const updateAreaRef = useRef<HTMLSpanElement>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [recipeOpen, setRecipeOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false) }, [workspace, tab])
+  useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
   const tasksRef = useRef<GenerationTask[]>([])
   const initialDataRequestedRef = useRef(false)
@@ -2523,6 +2537,52 @@ export function ImageGenPanel(props: {
     setCompareModels(comparisonKeys.length > 1
       ? comparisonKeys
       : restored.model === '' ? [] : [modelChoiceKey(restored)])
+    openTab(targetTab)
+  }
+
+  /** Current studio form as a recipe (current prompt/settings/reference images). */
+  const recipeDraft: ImageRecipeInput = {
+    version: 1,
+    name: '',
+    prompt,
+    mode: generationMode,
+    model,
+    channelId: modelChannelId,
+    size,
+    quality,
+    n: count,
+    detail,
+    references: generationMode === 'edit'
+      ? editReferences.images.map(image => ({ name: image.name, mime: dataUrlMime(image.dataUrl), dataUrl: image.dataUrl }))
+      : [],
+  }
+
+  /** Apply a saved recipe: restore prompt, settings, model and edit references. */
+  const applyRecipe = (recipe: ImageRecipe): void => {
+    const targetTab: PanelTab = recipe.mode === 'edit' ? 'edit' : 'text'
+    const targetGroups = targetTab === 'edit' ? editModelGroups : modelGroups
+    const restored = resolveModelChoice(targetGroups, { channelId: recipe.channelId, model: recipe.model }, defaultChannelId)
+    setPrompt(recipe.prompt)
+    setSize(normalizeSize(recipe.size))
+    setQuality(normalizeQuality(recipe.quality))
+    setCount(normalizeCount(recipe.n))
+    setDetail(normalizeDetail(recipe.detail))
+    setModel(restored.model)
+    setModelChannelId(restored.channelId)
+    setCompareEnabled(false)
+    setCompareModels([])
+    setComparison(null)
+    if (targetTab === 'edit') {
+      if (recipe.references.length > 0) {
+        editReferences.restore(recipe.references.map(ref => ({
+          name: ref.name,
+          dataUrl: ref.dataUrl,
+          bytes: dataUrlByteLength(ref.dataUrl),
+        })))
+      } else {
+        editReferences.clear()
+      }
+    }
     openTab(targetTab)
   }
 
@@ -4510,6 +4570,11 @@ export function ImageGenPanel(props: {
               </div>
               <div className={css.promptFooter}>
                 <button type="button" className={css.promptClear} data-clear-prompt="" disabled={prompt === '' || enhancing} onClick={() => { setPrompt(''); promptInput.current?.focus() }}>{tt('prompt.clear')}</button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-recipe-trigger=""
+                  title={tt('recipes.openHint')}
+                  onClick={() => { setRecipeOpen(true) }}>
+                  {tt('recipes.shortLabel')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-prompt-matrix=""
                   disabled={prompt.trim() === '' || submitting || matrixBusy}
                   title={tt('matrix.openHint')}
@@ -5033,7 +5098,7 @@ export function ImageGenPanel(props: {
             onGalleryFolder={(image, source) => { setGalleryFolderDialog({ action: 'save', image, source }) }}
             onGallery={(image, request) => { void addToGallery(image, request) }} onConversation={image => { void addImageToConversation(image, 0) }}
             onEdit={(image, request) => continueEditing(image, request)} onReverse={image => openReversePrompt(image)}
-            toolbarAction={<TemplateLibraryButton placement="toolbar" expanded={libraryOpen} onClick={() => { setLibraryOpen(true) }} />} /></div> : null}
+            toolbarAction={<><StudioActionButton icon={<BookMarked />} data-recipe-trigger="" aria-label={tt('recipes.open')} aria-haspopup="dialog" aria-expanded={recipeOpen} onClick={() => { setRecipeOpen(true) }}>{tt('recipes.shortLabel')}</StudioActionButton><TemplateLibraryButton placement="toolbar" expanded={libraryOpen} onClick={() => { setLibraryOpen(true) }} /></>} /></div> : null}
           {historyLoading && isGeneration ? <div className={css.canvasState} data-history-loading="" role="status">{tt('canvas.loading')}</div> : null}
           {!liveBoardCurrent && !historyLoading && generating && comparison === null && isGeneration ? (
             <div className={`${css.canvasState} ${css.generationState}`} data-generation-state={activeTask?.status ?? 'submitting'} role="status">
@@ -5344,6 +5409,15 @@ export function ImageGenPanel(props: {
           busy={matrixBusy}
           onClose={() => { setMatrixOpen(false) }}
           onGenerate={prompts => { void submitPromptMatrix(prompts) }}
+        />
+      ) : null}
+      {active && recipeOpen ? (
+        <RecipeDialog
+          open
+          api={api}
+          draft={recipeDraft}
+          onApply={applyRecipe}
+          onClose={() => { setRecipeOpen(false) }}
         />
       ) : null}
       {active && trashOpen ? <TrashDialog api={api} onClose={() => { setTrashOpen(false) }} onChanged={async () => {

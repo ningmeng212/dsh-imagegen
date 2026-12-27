@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, REVERSE_PROMPT_API, STORAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
+import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
 import type { GenerationQueueState } from '../protocol.ts'
@@ -180,6 +180,36 @@ export class ImageGenApi {
   async promptVersionClear(): Promise<void> {
     const response = await fetch(PROMPT_HISTORY_API.clear, { method: 'POST' })
     await readEnvelope<{ ok: true }>(response)
+  }
+
+  async recipes(): Promise<ImageRecipe[]> {
+    const response = await fetch(RECIPE_API.list, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; recipes: ImageRecipe[] }>(response)).recipes
+  }
+
+  async recipeSave(input: ImageRecipeInput): Promise<{ recipe: ImageRecipe; recipes: ImageRecipe[] }> {
+    const response = await fetch(RECIPE_API.save, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ recipe: input }),
+    })
+    const body = await readEnvelope<{ ok: true; recipe: ImageRecipe; recipes: ImageRecipe[] }>(response)
+    return { recipe: body.recipe, recipes: body.recipes }
+  }
+
+  async recipeRemove(id: string): Promise<ImageRecipe[]> {
+    const response = await fetch(RECIPE_API.remove, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+    return (await readEnvelope<{ ok: true; recipes: ImageRecipe[] }>(response)).recipes
+  }
+
+  /** Measure the local imagegen data directory by feature. */
+  async storageUsage(): Promise<StorageUsage> {
+    const response = await fetch(STORAGE_USAGE_API, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; usage: StorageUsage }>(response)).usage
   }
 
   async taskSubmit(request: GenerateRequest): Promise<GenerationTask> {

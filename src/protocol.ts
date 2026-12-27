@@ -354,6 +354,79 @@ export const PROMPT_HISTORY_API = {
   clear: '/api/dsh-imagegen/prompt-versions/clear',
 } as const
 
+/** Same-origin route family for reusable generation recipes (host-persisted). */
+export const RECIPE_API = {
+  list: '/api/dsh-imagegen/recipes/list',
+  save: '/api/dsh-imagegen/recipes/save',
+  remove: '/api/dsh-imagegen/recipes/remove',
+} as const
+
+/** Local data-directory usage report for the storage governance panel. */
+export const STORAGE_USAGE_API = '/api/dsh-imagegen/storage/usage' as const
+
+/** One reference image bundled into a recipe (data URL, PNG/JPEG/WebP/GIF). */
+export interface RecipeReference {
+  name: string
+  mime: string
+  dataUrl: string
+}
+
+/** A saved generation recipe: prompt + studio settings + optional references. */
+export interface ImageRecipe {
+  id: string
+  version: 1
+  name: string
+  prompt: string
+  mode: GenerateMode
+  model: string
+  channelId: string
+  size: string
+  quality: string
+  n: number
+  detail: string
+  references: RecipeReference[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** Recipe data accepted when creating or updating a saved recipe. */
+export type ImageRecipeInput = Omit<ImageRecipe, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+
+/** Portable JSON file shape for exporting/importing one recipe. */
+export interface ImageRecipeFile {
+  schema: 'dsh-imagegen-recipe'
+  version: 1
+  name: string
+  prompt: string
+  mode: GenerateMode
+  model: string
+  channelId: string
+  size: string
+  quality: string
+  n: number
+  detail: string
+  references: RecipeReference[]
+}
+
+/** Fixed bucket ids for the local storage usage report. */
+export type StorageUsageCategoryId = 'history' | 'gallery' | 'thumbs' | 'canvas' | 'templates' | 'prompts' | 'recipes' | 'other'
+
+/** One category in the local storage usage report. */
+export interface StorageUsageCategory {
+  id: StorageUsageCategoryId
+  bytes: number
+  files: number
+}
+
+/** Local data-directory disk usage grouped by feature. */
+export interface StorageUsage {
+  root: string
+  totalBytes: number
+  totalFiles: number
+  categories: StorageUsageCategory[]
+  updatedAt: number
+}
+
 /** One persisted prompt version. */
 export interface PromptVersion {
   id: string
