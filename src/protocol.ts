@@ -177,6 +177,10 @@ export const TASK_API = {
   get: '/api/dsh-imagegen/tasks/get',
   cancel: '/api/dsh-imagegen/tasks/cancel',
   retry: '/api/dsh-imagegen/tasks/retry',
+  pause: '/api/dsh-imagegen/tasks/pause',
+  resume: '/api/dsh-imagegen/tasks/resume',
+  clear: '/api/dsh-imagegen/tasks/clear',
+  promote: '/api/dsh-imagegen/tasks/promote',
 } as const
 
 /** Reveal the host data directory (saved images) in the OS file manager. */
@@ -1325,6 +1329,13 @@ export interface GenerationTask extends EcommerceTaskMeta {
  */
 export interface GenerationTaskSummary extends Omit<GenerationTask, 'result'> {
   resultAvailable: boolean
+}
+
+/** Host queue state returned by the task poll feed. */
+export interface GenerationQueueState {
+  tasks: GenerationTaskSummary[]
+  paused: boolean
+  concurrency: number
 }
 
 /** What one upstream attempt was doing (see diagnostics-store.ts). */

@@ -704,6 +704,11 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     }
   }
   const runtime = deps.runtime ?? new ImageGenerationRuntime(channelViewOf, history)
+  /** Apply the live queue concurrency setting before a drain decision. */
+  const syncQueueConcurrency = (): void => {
+    const concurrency = channelViewOf().queueConcurrency
+    if (concurrency !== undefined) runtime.queue.setConcurrency(concurrency)
+  }
 
   /** Resolve an alias (or the channel fallback) into a concrete generation
    *  request: picks the channel (explicit then default), maps alias → upstream
@@ -1095,6 +1100,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       path: GENERATE_API,
       handler: async (req, res) => {
         if (!guard(req, res, 'POST')) return
+        syncQueueConcurrency()
         const body = await readJsonBody(req, MAX_GENERATE_BODY_BYTES)
         const parsed = body === undefined ? undefined : parseGenerateRequest(body)
         if (parsed === undefined) {
@@ -1135,7 +1141,50 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     },
     {
       kind: 'exact', path: TASK_API.list,
-      handler: async (req, res) => { if (!guard(req, res, 'POST')) return; writeJson(res, 200, { ok: true, tasks: runtime.queue.summaries() }) },
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        syncQueueConcurrency()
+        writeJson(res, 200, {
+          ok: true,
+          tasks: runtime.queue.summaries(),
+          paused: runtime.queue.isPaused(),
+          concurrency: runtime.queue.concurrencyLimit(),
+        })
+      },
+    },
+    {
+      kind: 'exact', path: TASK_API.pause,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        runtime.queue.pause()
+        writeJson(res, 200, { ok: true, paused: true })
+      },
+    },
+    {
+      kind: 'exact', path: TASK_API.resume,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        syncQueueConcurrency()
+        runtime.queue.resume()
+        writeJson(res, 200, { ok: true, paused: false })
+      },
+    },
+    {
+      kind: 'exact', path: TASK_API.clear,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        writeJson(res, 200, { ok: true, removed: runtime.queue.clearTerminal() })
+      },
+    },
+    {
+      kind: 'exact', path: TASK_API.promote,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const promoted = typeof body?.id === 'string' ? runtime.queue.promote(body.id) : false
+        if (!promoted) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'queued task not found' }); return }
+        writeJson(res, 200, { ok: true })
+      },
     },
     // ------------------------------------------------ generation diagnostics
     // Every upstream attempt is retained host-side so a failure can be

@@ -76,6 +76,9 @@ import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
 import { UsageCostDialog } from './UsageCostDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { ImageExportDialog } from './ImageExportDialog.tsx'
+import { QueueDialog } from './QueueDialog.tsx'
+import { PromptMatrixDialog } from './PromptMatrixDialog.tsx'
+import { MAX_PROMPT_MATRIX_OUTPUTS } from './prompt-matrix.ts'
 import { summarizeDiagnostics, type DiagnosticsSelfCheck } from './diagnostics-summary.ts'
 import { buildHistoryRerunRequest, historyEntriesToRerun } from './history-rerun.ts'
 import { createZipStore } from '../zip-store.ts'
@@ -1219,6 +1222,11 @@ export function ImageGenPanel(props: {
   const notifiedTaskIdsRef = useRef<Set<string>>(new Set())
   const lostStudioTaskIdsRef = useRef<Set<string>>(new Set())
   const [taskTrayOpen, setTaskTrayOpen] = useState(false)
+  const [queueDialogOpen, setQueueDialogOpen] = useState(false)
+  const [queuePaused, setQueuePaused] = useState(false)
+  const [queueConcurrency, setQueueConcurrency] = useState(4)
+  const [matrixOpen, setMatrixOpen] = useState(false)
+  const [matrixBusy, setMatrixBusy] = useState(false)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [comparison, setComparison] = useState<ComparisonSession | null>(null)
@@ -1710,8 +1718,11 @@ export function ImageGenPanel(props: {
       nextDelay = POLL_IDLE_MS
       void (async () => {
         try {
-          const summaries = await api.taskList()
+          const queueState = await api.taskList()
+          const summaries = queueState.tasks
           if (disposed) return
+          setQueuePaused(queueState.paused)
+          setQueueConcurrency(queueState.concurrency)
           const previousTasks = tasksRef.current
           const previousById = new Map(previousTasks.map(task => [task.id, task] as const))
           // The host's poll feed is bounded. Restore current cards by id even
@@ -2135,6 +2146,74 @@ export function ImageGenPanel(props: {
       setTasks(previous => [task, ...previous])
       setStudioRuns(previous => ({ ...previous, [run.mode]: previous[run.mode]?.id === run.id ? replaceStudioSlot(previous[run.mode]!, slot.id, task) : previous[run.mode] }))
     } catch (caught) { setError(caught instanceof ImageGenApiError && caught.code === 'not-found' ? tt('canvas.taskLost') : errorMessage(caught)) } finally { setStudioBusy(false) }
+  }
+
+  /** Submit one task per prompt × model combination from the variable matrix. */
+  const submitPromptMatrix = async (prompts: string[]): Promise<void> => {
+    if (matrixBusy || submitting) return
+    const selectedChoice = resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)
+    if (!enabled) { openSettingsGuide('disabled'); return }
+    if (!channelReady(selectedChoice.channelId)) { openSettingsGuide('generation'); return }
+    if (tab === 'edit' && editReferences.images.length === 0) { setError(tt('edit.required')); return }
+    const targetCategory = selectedHistoryCategory !== null && selectedHistoryCategory !== HISTORY_UNCATEGORIZED && historyKnownCategoryIds.has(selectedHistoryCategory)
+      ? selectedHistoryCategory : undefined
+    const refName = sanitizeRefName(editReferences.images.map(image => image.name).join('、'))
+    const baseRequest: Omit<GenerateRequest, 'model' | 'channelId' | 'prompt'> = {
+      mode: tab === 'edit' ? 'edit' : 'text',
+      ...targetCategory === undefined ? {} : { categoryId: targetCategory },
+      size: activeSizes.some(option => option === size) ? size : 'auto',
+      quality: activeQuality,
+      n: count,
+      detail,
+      ...(tab === 'edit' && editMask !== undefined ? { mask: editMask } : {}),
+      ...(tab === 'edit' && editReferences.images.length > 0 ? {
+        image: editReferences.images[0]!.dataUrl,
+        parentId: editReferences.images[0]!.parentId,
+        parentImageIndex: editReferences.images[0]!.parentImageIndex,
+        ...(editReferences.images.length > 1 ? { images: editReferences.images.slice(1).map(image => image.dataUrl) } : {}),
+        ...refName === undefined ? {} : { refName },
+      } : {}),
+    }
+    setError(null)
+    setMatrixBusy(true)
+    try {
+      const targetChoices = (compareEnabled ? orderedStudioChoices(modeGroups, compareModels, compareKey) : [selectedChoice])
+        .filter(choice => modeGroups.some(group => group.id === choice.channelId && group.models.includes(choice.model)))
+      if (targetChoices.length === 0) { setError(tt('compare.selectRequired')); return }
+      if (!targetChoices.every(choice => channelReady(choice.channelId))) { openSettingsGuide('generation'); return }
+      const referenceLimit = Math.min(...targetChoices.map(referenceLimitForChoice))
+      if (tab === 'edit' && editReferences.images.length > referenceLimit) {
+        setError(tt('edit.modelLimit', { count: referenceLimit }))
+        return
+      }
+      if (prompts.length * targetChoices.length > MAX_PROMPT_MATRIX_OUTPUTS) {
+        setError(tt('matrix.tooMany', { count: prompts.length * targetChoices.length, limit: MAX_PROMPT_MATRIX_OUTPUTS }))
+        return
+      }
+      const submittedAll: GenerationTask[] = []
+      for (const promptText of prompts) {
+        const comparisonId = newComparisonId()
+        const comparisonFields = { comparisonId, comparisonModels: targetChoices.map(choice => choice.model) }
+        const submitted = await Promise.all(targetChoices.map(choice => api.taskSubmit({
+          ...baseRequest,
+          prompt: promptText,
+          model: choice.model,
+          ...choice.channelId === '' ? {} : { channelId: choice.channelId },
+          ...comparisonFields,
+        })))
+        for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
+        submittedAll.push(...submitted)
+      }
+      if (targetCategory !== undefined) setCategoryExpansion(previous => new Map(previous).set(targetCategory, true))
+      setTasks(previous => [...submittedAll, ...previous.filter(item => !submittedAll.some(task => task.id === item.id))])
+      goToHistoryPage(1)
+      setComparison(null)
+      setMatrixOpen(false)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setMatrixBusy(false)
+    }
   }
 
   const appendStudioModel = async (run: StudioRun, choice: ModelPickerValue): Promise<void> => {
@@ -4431,6 +4510,12 @@ export function ImageGenPanel(props: {
               </div>
               <div className={css.promptFooter}>
                 <button type="button" className={css.promptClear} data-clear-prompt="" disabled={prompt === '' || enhancing} onClick={() => { setPrompt(''); promptInput.current?.focus() }}>{tt('prompt.clear')}</button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-prompt-matrix=""
+                  disabled={prompt.trim() === '' || submitting || matrixBusy}
+                  title={tt('matrix.openHint')}
+                  onClick={() => { setMatrixOpen(true) }}>
+                  {tt('matrix.open')}
+                </button>
                 <button
                   type="button"
                   className={css.enhanceButton}
@@ -4880,6 +4965,14 @@ export function ImageGenPanel(props: {
                 >
                   {tt('diagnostics.open')}
                 </button>
+                <button
+                  type="button"
+                  className={css.taskTrayDiagnostics}
+                  title={tt('tasks.queueHint')}
+                  onClick={() => { setQueueDialogOpen(true) }}
+                >
+                  {tt('tasks.queueOpen')}
+                </button>
               </header>
               <div className={css.taskRows}>
                 {tasks.slice(0, 5).map(task => (
@@ -5223,6 +5316,36 @@ export function ImageGenPanel(props: {
       {active && statsOpen ? <HistoryStatsDialog entries={history} api={api} configured={shareConfigured} onClose={() => { setStatsOpen(false) }} /> : null}
       {active && costOpen ? <UsageCostDialog api={api} onClose={() => { setCostOpen(false) }} /> : null}
       {active && exportImage !== null ? <ImageExportDialog image={exportImage} onClose={() => { setExportImage(null) }} /> : null}
+      {active && queueDialogOpen ? (
+        <QueueDialog
+          open={queueDialogOpen}
+          onClose={() => { setQueueDialogOpen(false) }}
+          tasks={tasks}
+          paused={queuePaused}
+          concurrency={queueConcurrency}
+          onPause={async () => { await api.taskPause(); setQueuePaused(true) }}
+          onResume={async () => { await api.taskResume(); setQueuePaused(false) }}
+          onClear={async () => {
+            await api.taskClear()
+            const next = tasksRef.current.filter(task => task.status === 'queued' || task.status === 'running')
+            tasksRef.current = next
+            setTasks(next)
+          }}
+          onPromote={async id => { await api.taskPromote(id) }}
+          onCancel={async id => { await api.taskCancel(id) }}
+          onRetry={async id => { await api.taskRetry(id) }}
+        />
+      ) : null}
+      {active && matrixOpen ? (
+        <PromptMatrixDialog
+          open={matrixOpen}
+          prompt={prompt}
+          limit={Math.max(1, Math.floor(MAX_PROMPT_MATRIX_OUTPUTS / Math.max(1, compareEnabled ? compareModels.length : 1)))}
+          busy={matrixBusy}
+          onClose={() => { setMatrixOpen(false) }}
+          onGenerate={prompts => { void submitPromptMatrix(prompts) }}
+        />
+      ) : null}
       {active && trashOpen ? <TrashDialog api={api} onClose={() => { setTrashOpen(false) }} onChanged={async () => {
         const [entries, contents] = await Promise.all([api.historyList(), api.galleryContents()])
         syncHistory(entries)
@@ -5346,7 +5469,7 @@ function DiagnosticsPanel(props: {
     try {
       const [nextEntries, tasks] = await Promise.all([
         props.api.diagnosticsList(),
-        props.api.taskList().catch(() => []),
+        props.api.taskList().then(state => state.tasks).catch(() => []),
       ])
       setEntries(nextEntries)
       setSummary(summarizeDiagnostics(nextEntries, tasks))

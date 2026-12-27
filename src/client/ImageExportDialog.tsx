@@ -14,6 +14,8 @@ import {
   scaledDimensions,
   type ExportImageFormat,
 } from './image-postprocess.ts'
+import { CROP_RATIOS, cropRectFor, cropSuffix, gridFocusFromLuminance, type CropFocus, type CropRatioId } from './image-crop.ts'
+import { createZipStore } from '../zip-store.ts'
 import css from './image-export-dialog.module.css'
 
 const SCALES = [0.25, 0.5, 0.75, 1, 1.5, 2] as const
@@ -33,6 +35,31 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number):
   })
 }
 
+/** Sample a small luminance grid and estimate the subject focus point. */
+function smartFocusFor(image: HTMLImageElement): CropFocus {
+  try {
+    const maxSide = 64
+    const factor = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
+    const width = Math.max(3, Math.round(image.naturalWidth * factor))
+    const height = Math.max(3, Math.round(image.naturalHeight * factor))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (context === null) return { x: 0.5, y: 0.5 }
+    context.drawImage(image, 0, 0, width, height)
+    const pixels = context.getImageData(0, 0, width, height).data
+    const luminance = new Array<number>(width * height)
+    for (let index = 0; index < luminance.length; index += 1) {
+      const offset = index * 4
+      luminance[index] = 0.2126 * (pixels[offset] ?? 0) + 0.7152 * (pixels[offset + 1] ?? 0) + 0.0722 * (pixels[offset + 2] ?? 0)
+    }
+    return gridFocusFromLuminance(luminance, width, height)
+  } catch {
+    return { x: 0.5, y: 0.5 }
+  }
+}
+
 export function ImageExportDialog({ image, onClose }: { image: GeneratedImage; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
@@ -44,6 +71,8 @@ export function ImageExportDialog({ image, onClose }: { image: GeneratedImage; o
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [ratios, setRatios] = useState<Set<CropRatioId>>(() => new Set())
+  const [smartFocus, setSmartFocus] = useState(true)
   const source = useMemo(() => `data:${image.mime};base64,${image.b64}`, [image])
 
   useEffect(() => {
@@ -64,32 +93,64 @@ export function ImageExportDialog({ image, onClose }: { image: GeneratedImage; o
 
   const outputMime = exportMimeFor(format, image.mime)
   const safeScale = clampExportScale(scale)
-  const dimensions = scaledDimensions(natural?.width ?? image.width ?? 1, natural?.height ?? image.height ?? 1, format === 'original' ? 1 : safeScale)
+  const naturalWidth = natural?.width ?? image.width ?? 1
+  const naturalHeight = natural?.height ?? image.height ?? 1
+  const selectedRatios = CROP_RATIOS.filter(option => ratios.has(option.id))
+  const previewRect = selectedRatios.length > 0
+    ? cropRectFor(naturalWidth, naturalHeight, selectedRatios[0]!.ratio)
+    : { width: naturalWidth, height: naturalHeight }
+  const dimensions = scaledDimensions(previewRect.width, previewRect.height, format === 'original' ? 1 : safeScale)
   const lossy = format === 'jpeg' || format === 'webp'
+  const cropMime = format !== 'original'
+    ? outputMime
+    : image.mime === 'image/jpeg' || image.mime === 'image/webp' ? image.mime : 'image/png'
+
+  const toggleRatio = (id: CropRatioId): void => {
+    setRatios(previous => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const save = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      if (format === 'original') {
+      if (format === 'original' && selectedRatios.length === 0) {
         downloadImage(image, 'dsh-imagegen')
         onClose()
         return
       }
       const decoded = await loadHtmlImage(source)
-      const canvas = document.createElement('canvas')
-      canvas.width = dimensions.width
-      canvas.height = dimensions.height
-      const context = canvas.getContext('2d')
-      if (context === null) throw new Error('canvas unavailable')
-      if (outputMime === 'image/jpeg') {
-        context.fillStyle = '#ffffff'
-        context.fillRect(0, 0, canvas.width, canvas.height)
+      const focus = smartFocus ? smartFocusFor(decoded) : { x: 0.5, y: 0.5 }
+      const outputs = selectedRatios.length > 0
+        ? selectedRatios.map(option => ({ option, rect: cropRectFor(decoded.naturalWidth, decoded.naturalHeight, option.ratio, focus) }))
+        : [{ option: null, rect: { x: 0, y: 0, width: decoded.naturalWidth, height: decoded.naturalHeight } }]
+      const files: { name: string; data: Uint8Array }[] = []
+      for (const { option, rect } of outputs) {
+        const size = scaledDimensions(rect.width, rect.height, format === 'original' ? 1 : safeScale)
+        const canvas = document.createElement('canvas')
+        canvas.width = size.width
+        canvas.height = size.height
+        const context = canvas.getContext('2d')
+        if (context === null) throw new Error('canvas unavailable')
+        if (cropMime === 'image/jpeg') {
+          context.fillStyle = '#ffffff'
+          context.fillRect(0, 0, canvas.width, canvas.height)
+        }
+        context.drawImage(decoded, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height)
+        const blob = await canvasToBlob(canvas, cropMime, clampExportQuality(quality))
+        const name = exportFilename(option === null ? 'dsh-imagegen' : `dsh-imagegen-${cropSuffix(option)}`, cropMime)
+        if (outputs.length === 1) downloadBlob(blob, name)
+        else files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) })
       }
-      context.drawImage(decoded, 0, 0, canvas.width, canvas.height)
-      const blob = await canvasToBlob(canvas, outputMime, clampExportQuality(quality))
-      downloadBlob(blob, exportFilename('dsh-imagegen', outputMime))
+      if (files.length > 1) {
+        const zip = createZipStore(files)
+        downloadBlob(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }), `dsh-imagegen-crops-${new Date().toISOString().slice(0, 10)}.zip`)
+      }
       onClose()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
@@ -135,9 +196,26 @@ export function ImageExportDialog({ image, onClose }: { image: GeneratedImage; o
             <span className={css.qualityValue}>{lossy ? Math.round(quality * 100) + '%' : '—'}</span>
           </label>
         </div>
+        <div className={css.cropSection}>
+          <span className={css.cropLabel}>{tt('export.crop')}</span>
+          <div className={css.cropOptions}>
+            {CROP_RATIOS.map(option => (
+              <button key={option.id} type="button" className={css.cropOption}
+                aria-pressed={ratios.has(option.id)} onClick={() => { toggleRatio(option.id) }}>
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <label className={css.focusToggle}>
+            <input type="checkbox" checked={smartFocus} onChange={event => { setSmartFocus(event.target.checked) }} />
+            {tt('export.smartFocus')}
+          </label>
+          <p className={css.hint}>{tt('export.cropHint')}</p>
+        </div>
         <p className={css.dimensions} data-export-dimensions="">
           {tt('export.dimensions', { width: dimensions.width, height: dimensions.height, fromWidth: natural?.width ?? image.width ?? 1, fromHeight: natural?.height ?? image.height ?? 1 })}
         </p>
+        {selectedRatios.length > 1 ? <p className={css.cropCount}>{tt('export.cropCount', { count: selectedRatios.length })}</p> : null}
         <p className={css.hint}>
           {format === 'original'
             ? tt('export.originalHint', { size: (originalBytes / 1024).toFixed(0) })

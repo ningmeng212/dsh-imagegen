@@ -3326,6 +3326,7 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
   font-size: 12px;
   cursor: pointer;
 }
+.promptMatrixButton { margin-left: 0; }
 
 .enhanceButton:hover:not(:disabled) {
   color: var(--dsw-alias-brand-primary);

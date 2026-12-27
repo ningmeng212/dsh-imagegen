@@ -17,6 +17,14 @@ export const RETAINED_TERMINAL_TASKS = 50
  *  set crosses this budget (finished images stay available in history). */
 export const MAX_TERMINAL_RESULT_BYTES = 64 * 1024 * 1024
 
+/** Upper bound for the host-wide concurrency setting. */
+export const MAX_QUEUE_CONCURRENCY = 8
+
+function normalizeConcurrency(value: number): number {
+  if (!Number.isFinite(value)) return 4
+  return Math.min(MAX_QUEUE_CONCURRENCY, Math.max(1, Math.floor(value)))
+}
+
 function resultBytes(task: GenerationTask): number {
   if (task.result === undefined) return 0
   return task.result.images.reduce((total, image) => total + Buffer.byteLength(image.b64, 'base64'), 0)
@@ -33,10 +41,11 @@ export class GenerationTaskQueue {
   private readonly controllers = new Map<string, AbortController>()
   private readonly listeners = new Set<GenerationTaskListener>()
   private running = 0
+  private paused = false
+  private limit: number
   // Plain fields assigned in the constructor body: parameter properties are
   // not expressible under Node's strip-only TS mode, which the unit tests use.
   private readonly run: (request: GenerateRequest, signal: AbortSignal) => Promise<GenerateResult>
-  private readonly concurrency: number
   private readonly maxTerminalResultBytes: number
 
   constructor(
@@ -45,8 +54,64 @@ export class GenerationTaskQueue {
     maxTerminalResultBytes = MAX_TERMINAL_RESULT_BYTES,
   ) {
     this.run = run
-    this.concurrency = concurrency
+    this.limit = normalizeConcurrency(concurrency)
     this.maxTerminalResultBytes = Math.max(0, maxTerminalResultBytes)
+  }
+
+  /** Whether queued work is paused. Running tasks keep their upstream call. */
+  isPaused(): boolean {
+    return this.paused
+  }
+
+  /** Current host-wide concurrency limit. */
+  concurrencyLimit(): number {
+    return this.limit
+  }
+
+  /** Apply a live concurrency setting (1–8, default 4). */
+  setConcurrency(value: number): void {
+    const next = normalizeConcurrency(value)
+    if (next === this.limit) return
+    this.limit = next
+    this.drain()
+  }
+
+  /** Stop starting queued tasks; already-running requests continue. */
+  pause(): void {
+    this.paused = true
+  }
+
+  /** Resume queued tasks and fill available capacity immediately. */
+  resume(): void {
+    if (!this.paused) return
+    this.paused = false
+    this.drain()
+  }
+
+  /** Remove finished tasks from memory, keeping active work untouched. */
+  clearTerminal(): number {
+    let removed = 0
+    for (let index = this.tasks.length - 1; index >= 0; index--) {
+      const status = this.tasks[index]!.status
+      if (status === 'queued' || status === 'running') continue
+      this.tasks.splice(index, 1)
+      removed += 1
+    }
+    return removed
+  }
+
+  /**
+   * Move a queued task to the head of the waiting line. The internal array is
+   * newest-first and `drain()` starts the oldest with `findLast`, so appending
+   * the promoted task makes it the very next one. Returns false when the id is
+   * missing or the task is not queued.
+   */
+  promote(id: string): boolean {
+    const index = this.tasks.findIndex(task => task.id === id)
+    if (index < 0 || this.tasks[index]!.status !== 'queued') return false
+    const [task] = this.tasks.splice(index, 1)
+    this.tasks.push(task!)
+    return true
   }
 
   list(): GenerationTask[] {
@@ -105,7 +170,8 @@ export class GenerationTaskQueue {
    * comparison batches alike run in parallel up to the host-wide limit, so one
    * slow upstream can no longer hold back unrelated generations. */
   private drain(): void {
-    while (this.running < Math.max(1, this.concurrency)) {
+    if (this.paused) return
+    while (this.running < this.limit) {
       // The task array is newest-submission-first for the UI; start the
       // oldest queued submission first so a single worker preserves FIFO
       // completion order instead of starving earlier requests.

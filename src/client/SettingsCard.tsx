@@ -63,6 +63,8 @@ export interface ImageGenSettings {
   localStoragePath?: string
   /** Budget for downloading one result image, in seconds (10-600). */
   downloadTimeoutSeconds?: number
+  /** Host-wide generation concurrency (1-8). */
+  queueConcurrency?: number
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover?: boolean
   storageEnabled?: boolean
@@ -105,6 +107,7 @@ export interface ImageGenSettingsCardState extends CardShell {
   promptChannelId: CardFieldState
   localStoragePath: CardFieldState
   downloadTimeoutSeconds: CardFieldState
+  queueConcurrency: CardFieldState
   sidebarTakeover: CardFieldState
   storageEnabled: CardFieldState
   storageEndpoint: CardFieldState
@@ -170,6 +173,7 @@ export class ImageGenSettingsCardController {
       textField('promptChannelId'),
       textField('localStoragePath'),
       numberField('downloadTimeoutSeconds', { min: 10, max: 600 }),
+      numberField('queueConcurrency', { min: 1, max: 8 }),
       booleanField('sidebarTakeover'),
       booleanField('storageEnabled'),
       textField('storageEndpoint'),
@@ -211,6 +215,7 @@ export class ImageGenSettingsCardController {
       promptChannelId: this.form.field('promptChannelId'),
       localStoragePath: this.form.field('localStoragePath'),
       downloadTimeoutSeconds: this.form.field('downloadTimeoutSeconds'),
+      queueConcurrency: this.form.field('queueConcurrency'),
       sidebarTakeover: this.form.field('sidebarTakeover'),
       storageEnabled: this.form.field('storageEnabled'),
       storageEndpoint: this.form.field('storageEndpoint'),
@@ -999,6 +1004,16 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
           {...state.downloadTimeoutSeconds}
           onEdit={(text) => { props.edit('downloadTimeoutSeconds', text) }}
           onReset={() => { props.resetField('downloadTimeoutSeconds') }}
+        />
+        <ValueField
+          id="dsh-imagegen-settings-queue-concurrency"
+          label={t('settings.queueConcurrency')}
+          hint={t('settings.queueConcurrencyHint')}
+          placeholder="4"
+          {...fieldProps}
+          {...state.queueConcurrency}
+          onEdit={(text) => { props.edit('queueConcurrency', text) }}
+          onReset={() => { props.resetField('queueConcurrency') }}
         />
       </SettingsGroup>
 

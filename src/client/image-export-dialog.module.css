@@ -32,6 +32,14 @@
 .grid input[type="range"] { border: 0; padding: 0; accent-color: var(--accent); }
 .qualityValue { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
 .dimensions { margin: 10px 0 0; padding: 9px 11px; border-radius: 9px; background: #faf2eb; font-size: 13px; }
+.cropSection { display: grid; gap: 8px; margin: 12px 0 0; padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fffaf5; }
+.cropLabel { color: var(--muted); font-size: 13px; }
+.cropOptions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cropOption { min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+.cropOption[aria-pressed="true"] { border-color: var(--accent); background: #fbe3d4; color: #8f3719; font-weight: 600; }
+.focusToggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.focusToggle input { accent-color: var(--accent); }
+.cropCount { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 .error { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: #fdecec; color: #8b1d1d; font-size: 13px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }

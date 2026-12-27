@@ -414,6 +414,8 @@ export interface Config {
    * clamped to 10–600 s.
    */
   downloadTimeoutSeconds?: number
+  /** Host-wide number of generation tasks allowed to run together (1–8). */
+  queueConcurrency?: number
   /**
    * While the studio is open, hand the whole left column to image history: the
    * shell's brand row, New Session button and panel list step aside so the
@@ -529,6 +531,7 @@ const configSchema = z.object({
   promptChannelId: z.string().default('').volatile(),
   localStoragePath: z.string().default('').volatile(),
   downloadTimeoutSeconds: z.number().default(60).volatile(),
+  queueConcurrency: z.number().default(4).volatile(),
   sidebarTakeover: z.boolean().default(true).volatile(),
   storageEnabled: z.boolean().default(false).volatile(),
   storageEndpoint: z.string().default('').volatile(),
@@ -666,6 +669,8 @@ export interface EffectiveConfig {
   storage: StorageSyncConfig & { enabled: boolean; syncGallery: boolean; syncHistory: boolean }
   /** Budget for downloading one result image, in milliseconds (10 s – 10 min). */
   downloadTimeoutMs: number
+  /** Host-wide generation concurrency (1–8). */
+  queueConcurrency: number
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover: boolean
   /** Infinite-canvas skill settings. */
@@ -837,6 +842,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
         syncHistory: value.storageSyncHistory ?? false,
       },
       downloadTimeoutMs: effectiveDownloadTimeoutMs(value.downloadTimeoutSeconds),
+      queueConcurrency: value.queueConcurrency ?? 4,
       sidebarTakeover: value.sidebarTakeover ?? true,
       skills: {
         enabled: value.skillsEnabled ?? true,
@@ -866,7 +872,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
   // the download budget.
   const channelsView = (): ChannelsView => {
     const value = resolve()
-    return { channels: value.channels, defaultChannelId: value.defaultChannelId, downloadTimeoutMs: value.downloadTimeoutMs }
+    return { channels: value.channels, defaultChannelId: value.defaultChannelId, downloadTimeoutMs: value.downloadTimeoutMs, queueConcurrency: value.queueConcurrency }
   }
 
   // Object-storage sync: the image stores announce every file they write; the

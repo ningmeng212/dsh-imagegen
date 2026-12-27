@@ -31,6 +31,8 @@ export interface ChannelsView {
   defaultChannelId: string
   /** Budget for downloading one result image, in milliseconds (user setting). */
   downloadTimeoutMs?: number
+  /** Host-wide generation concurrency (1–8, default 4). */
+  queueConcurrency?: number
 }
 
 export interface HistorySink {
@@ -52,6 +54,7 @@ export class ImageGenerationRuntime {
 
   async run(request: GenerateRequest, signal?: AbortSignal): Promise<GenerateResult> {
     const view = this.resolve()
+    if (view.queueConcurrency !== undefined) this.queue.setConcurrency(view.queueConcurrency)
     const channel = view.channels.find(candidate => candidate.id === request.channelId)
       ?? view.channels.find(candidate => candidate.id === view.defaultChannelId)
       ?? view.channels[0]

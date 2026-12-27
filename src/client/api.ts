@@ -6,6 +6,7 @@
 import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, PROMPT_ENHANCE_API, REVERSE_PROMPT_API, STORAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
+import type { GenerationQueueState } from '../protocol.ts'
 import { activeImageGenLanguage } from './helpers.ts'
 
 /** Fired when this client submits/retries/cancels a task so an idle poll loop wakes up. */
@@ -160,9 +161,10 @@ export class ImageGenApi {
     return task
   }
 
-  async taskList(): Promise<GenerationTaskSummary[]> {
+  async taskList(): Promise<GenerationQueueState> {
     const response = await fetch(TASK_API.list, { method: 'POST' })
-    return (await readEnvelope<{ ok: true; tasks: GenerationTaskSummary[] }>(response)).tasks
+    const { tasks, paused, concurrency } = await readEnvelope<{ ok: true; tasks: GenerationTaskSummary[]; paused: boolean; concurrency: number }>(response)
+    return { tasks, paused, concurrency }
   }
 
   /** Fetch one task with its reference image and completed result payload. */
@@ -183,6 +185,28 @@ export class ImageGenApi {
     const { task } = await readEnvelope<{ ok: true; task: GenerationTask }>(response)
     notifyTaskActivity()
     return task
+  }
+
+  async taskPause(): Promise<void> {
+    const response = await fetch(TASK_API.pause, { method: 'POST' })
+    await readEnvelope<{ ok: true; paused: boolean }>(response)
+  }
+
+  async taskResume(): Promise<void> {
+    const response = await fetch(TASK_API.resume, { method: 'POST' })
+    await readEnvelope<{ ok: true; paused: boolean }>(response)
+    notifyTaskActivity()
+  }
+
+  async taskClear(): Promise<number> {
+    const response = await fetch(TASK_API.clear, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; removed: number }>(response)).removed
+  }
+
+  async taskPromote(id: string): Promise<void> {
+    const response = await fetch(TASK_API.promote, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    await readEnvelope<{ ok: true }>(response)
+    notifyTaskActivity()
   }
 
   /**
