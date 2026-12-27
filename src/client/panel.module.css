@@ -198,12 +198,12 @@ html[data-dsh-imagegen-active] [data-dsh-imagegen-sidebar-root] > :not([data-dsh
   display: none !important;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   html[data-dsh-imagegen-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh-active]) [data-pane='conversation'],
   html[data-dsh-imagegen-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh-active]) [class*='centerCol'] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(340px, 0.9fr);
-    overflow-y: auto;
+    grid-template-rows: minmax(0, 1fr) minmax(160px, 38%);
+    overflow-y: hidden;
   }
 
   html[data-dsh-imagegen-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh-active]) [data-slot='conversation'],
@@ -2958,6 +2958,7 @@ html[data-dsh-imagegen-sidebar-takeover] [data-dsh-imagegen-brand-empty][data-is
 html[data-dsh-imagegen-chat-collapsed][data-dsh-imagegen-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh-active]) [data-pane='conversation'],
 html[data-dsh-imagegen-chat-collapsed][data-dsh-imagegen-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh-active]) [class*='centerCol'] {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 /* Drop the Conversation while the chat toggle is collapsed. Both shell
@@ -4417,17 +4418,17 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
   .galleryMasonry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 760px) {
-  .studio {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(220px, 36%) minmax(0, 1fr);
-    overflow-y: auto;
-  }
-  .history { grid-column: 1; grid-row: 1; min-height: 220px; }
-  .generation { grid-column: 1; grid-row: 2; flex-direction: column; min-height: 0; }
-  .config { width: auto; max-width: none; height: auto; min-height: 0; }
+@media (max-width: 900px), (orientation: landscape) and (max-height: 600px) {
+  .studio { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .generation { flex: none; flex-direction: column; height: auto; min-height: 0; align-self: flex-start; }
+  .generation[data-workspace='canvas'],
+  .generation[data-workspace='ppt'] { height: auto; min-height: 60dvh; }
+  .config { width: 100%; min-width: 0; max-width: none; height: auto; min-height: 0; flex: none; overflow: visible; }
+  .config[data-collapsed='true'] { width: 100%; min-width: 0; max-width: none; }
+  .configScroll { flex: none; min-height: 0; overflow: visible; }
   .config[data-gallery='true'] { flex: none; }
-  .canvas { min-height: 560px; }
+  .canvas { flex: none; width: 100%; height: 560px; height: clamp(260px, 72dvh, 640px); min-height: 0; }
+  .reverseWorkspaceHost { flex: none; width: 100%; min-height: 60dvh; overflow: auto; }
   .galleryToolbar { align-items: flex-start; flex-direction: column; }
   .galleryToolbarActions { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
   .galleryMasonry { grid-template-columns: 1fr; }

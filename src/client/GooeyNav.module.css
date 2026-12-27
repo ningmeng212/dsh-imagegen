@@ -224,4 +224,4 @@
   }
 }
 
-@media (max-width: 760px) { .container { overflow-x: auto; scrollbar-width: none; } .container nav { width: max-content; } }
+@media (max-width: 900px) { .container { overflow-x: auto; scrollbar-width: none; } .container nav { width: max-content; } }
