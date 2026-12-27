@@ -21,6 +21,11 @@ const THUMBNAIL_FILE = /^[a-zA-Z0-9][a-zA-Z0-9-]*-[0-9]+\.jpg$/
 
 function thumbsDir(root: string): string { return path.join(root, 'thumbs') }
 
+/** Whether a file name has the exact shape written by the history/gallery stores. */
+export function isStoredImageFile(file: string): boolean {
+  return STORED_IMAGE_FILE.test(file)
+}
+
 /** Map an original image file name onto its cached JPEG thumbnail name. */
 export function thumbnailFileOf(file: string): string | undefined {
   if (!STORED_IMAGE_FILE.test(file)) return undefined

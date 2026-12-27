@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { HardDrive, RefreshCw } from 'lucide-react'
+import { HardDrive, RefreshCw, Trash2 } from 'lucide-react'
 import type { ImageGenApi } from './api.ts'
 import { tt, errorMessage } from './helpers.ts'
-import type { StorageUsage, StorageUsageCategoryId } from '../protocol.ts'
+import type { StorageAudit, StorageCleanAction, StorageUsage, StorageUsageCategoryId } from '../protocol.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
 import css from './storage-usage.module.css'
 
@@ -29,7 +29,11 @@ function formatBytes(bytes: number): string {
 export function StorageUsagePanel(props: { api: ImageGenApi }) {
   useImageGenLanguageTick()
   const [usage, setUsage] = useState<StorageUsage | null>(null)
+  const [audit, setAudit] = useState<StorageAudit | null>(null)
   const [loading, setLoading] = useState(false)
+  const [busyAction, setBusyAction] = useState<StorageCleanAction | null>(null)
+  const [expiredDays, setExpiredDays] = useState(30)
+  const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
 
@@ -40,6 +44,14 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
       setUsage(await props.api.storageUsage())
     } catch (caught) {
       setError(errorMessage(caught))
+      setLoading(false)
+      return
+    }
+    try {
+      setAudit(await props.api.storageAudit(expiredDays))
+    } catch (caught) {
+      setAudit(null)
+      setError(errorMessage(caught))
     } finally {
       setLoading(false)
     }
@@ -48,7 +60,7 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
   useEffect(() => {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.api])
+  }, [props.api, expiredDays])
 
   const openFolder = async (): Promise<void> => {
     setOpening(true)
@@ -60,6 +72,40 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
     } finally {
       setOpening(false)
     }
+  }
+
+  const runClean = async (action: StorageCleanAction): Promise<void> => {
+    if (busyAction !== null) return
+    setBusyAction(action)
+    setError(null)
+    setMessage(null)
+    try {
+      const result = await props.api.storageClean(action, expiredDays)
+      setUsage(result.usage)
+      setAudit(await props.api.storageAudit(expiredDays))
+      setMessage(tt('storageUsage.cleaned', { files: result.removedFiles, size: formatBytes(result.freedBytes) }))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const confirmClean = (action: StorageCleanAction): void => {
+    if (audit === null || busyAction !== null) return
+    if (action === 'thumbs') {
+      if (window.confirm(tt('storageUsage.thumbsConfirm'))) void runClean('thumbs')
+      return
+    }
+    if (action === 'orphans') {
+      if (audit.orphans.files === 0) return
+      if (window.confirm(tt('storageUsage.orphansConfirm', { count: audit.orphans.files, size: formatBytes(audit.orphans.bytes) }))) void runClean('orphans')
+      return
+    }
+    const expired = audit.trash.history.expiredEntries + audit.trash.gallery.expiredEntries
+    if (expired === 0) return
+    const expiredBytes = audit.trash.history.expiredBytes + audit.trash.gallery.expiredBytes
+    if (window.confirm(tt('storageUsage.trashConfirm', { count: expired, days: expiredDays, size: formatBytes(expiredBytes) }))) void runClean('trash')
   }
 
   const total = usage?.totalBytes ?? 0
@@ -96,6 +142,63 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
             })}
           </ul>
           <p className={css.path}>{tt('storageUsage.path', { path: usage.root })}</p>
+          {audit !== null ? (
+            <div className={css.governance} data-storage-governance="">
+              <div className={css.governanceHead}>
+                <div className={css.title}><Trash2 size={15} aria-hidden="true" />{tt('storageUsage.governance')}</div>
+                <p className={css.hint}>{tt('storageUsage.governanceHint')}</p>
+              </div>
+              <div className={css.actionRow} data-storage-action="thumbs">
+                <div className={css.actionText}>
+                  <span className={css.actionLabel}>{tt('storageUsage.thumbs')}</span>
+                  <span className={css.actionMeta}>{tt('storageUsage.meta', { files: audit.thumbnails.files, size: formatBytes(audit.thumbnails.bytes) })}</span>
+                </div>
+                <button type="button" className={css.actionButton} disabled={busyAction !== null || audit.thumbnails.files === 0} onClick={() => confirmClean('thumbs')}>
+                  {busyAction === 'thumbs' ? tt('storageUsage.cleaning') : tt('storageUsage.cleanThumbs')}
+                </button>
+              </div>
+              <div className={css.actionRow} data-storage-action="orphans">
+                <div className={css.actionText}>
+                  <span className={css.actionLabel}>{tt('storageUsage.orphans')}</span>
+                  <span className={css.actionMeta}>{audit.orphans.files === 0 ? tt('storageUsage.orphansNone') : tt('storageUsage.meta', { files: audit.orphans.files, size: formatBytes(audit.orphans.bytes) })}</span>
+                </div>
+                <button type="button" className={css.actionButton} disabled={busyAction !== null || audit.orphans.files === 0} onClick={() => confirmClean('orphans')}>
+                  {busyAction === 'orphans' ? tt('storageUsage.cleaning') : tt('storageUsage.orphansClean')}
+                </button>
+              </div>
+              <div className={css.actionRow} data-storage-action="trash">
+                <div className={css.actionText}>
+                  <span className={css.actionLabel}>{tt('storageUsage.trashTitle')}</span>
+                  <span className={css.actionMeta}>
+                    {tt('storageUsage.trashSummary', {
+                      history: audit.trash.history.entries,
+                      gallery: audit.trash.gallery.entries,
+                      days: expiredDays,
+                      expired: audit.trash.history.expiredEntries + audit.trash.gallery.expiredEntries,
+                      size: formatBytes(audit.trash.history.expiredBytes + audit.trash.gallery.expiredBytes),
+                    })}
+                  </span>
+                </div>
+                <div className={css.trashControls}>
+                  <label className={css.daysLabel}>
+                    {tt('storageUsage.retentionDays')}
+                    <select className={css.daysSelect} value={expiredDays} disabled={busyAction !== null || loading} onChange={event => setExpiredDays(Number(event.target.value))}>
+                      {[7, 30, 90, 180].map(days => <option key={days} value={days}>{days}</option>)}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className={css.actionButton}
+                    disabled={busyAction !== null || audit.trash.history.expiredEntries + audit.trash.gallery.expiredEntries === 0}
+                    onClick={() => confirmClean('trash')}
+                  >
+                    {busyAction === 'trash' ? tt('storageUsage.cleaning') : tt('storageUsage.trashClean')}
+                  </button>
+                </div>
+              </div>
+              {message !== null ? <p className={css.message} role="status">{message}</p> : null}
+            </div>
+          ) : null}
         </>
       ) : null}
     </div>

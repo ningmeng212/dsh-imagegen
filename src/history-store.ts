@@ -34,6 +34,11 @@ function mutateHistory<T>(operation: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** Run a storage-governance operation under the same lock as history writes. */
+export function withHistoryStoreLock<T>(operation: () => Promise<T>): Promise<T> {
+  return mutateHistory(operation)
+}
+
 /** One image's on-disk record (file name + mime, never base64). */
 interface StoredImage {
   file: string

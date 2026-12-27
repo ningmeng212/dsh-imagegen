@@ -50,6 +50,11 @@ function mutateGallery<T>(operation: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** Run a storage-governance operation under the same lock as gallery writes. */
+export function withGalleryStoreLock<T>(operation: () => Promise<T>): Promise<T> {
+  return mutateGallery(operation)
+}
+
 /** One image's on-disk record (file name + mime, never base64). */
 interface StoredImage {
   file: string

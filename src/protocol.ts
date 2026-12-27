@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.32.0'
+export const PLUGIN_VERSION = '1.33.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -379,6 +379,10 @@ export const RECIPE_API = {
 /** Local data-directory usage report for the storage governance panel. */
 export const STORAGE_USAGE_API = '/api/dsh-imagegen/storage/usage' as const
 
+/** Storage governance: audit cleanup candidates and execute safe cleanup actions. */
+export const STORAGE_AUDIT_API = '/api/dsh-imagegen/storage/audit' as const
+export const STORAGE_CLEAN_API = '/api/dsh-imagegen/storage/clean' as const
+
 /** One reference image bundled into a recipe (data URL, PNG/JPEG/WebP/GIF). */
 export interface RecipeReference {
   name: string
@@ -440,6 +444,48 @@ export interface StorageUsage {
   totalFiles: number
   categories: StorageUsageCategory[]
   updatedAt: number
+}
+
+/** Cleanup actions supported by the storage governance panel. */
+export type StorageCleanAction = 'thumbs' | 'orphans' | 'trash'
+
+/** One recycle bin's summary needed to decide an expired-trash cleanup. */
+export interface StorageTrashSummary {
+  entries: number
+  files: number
+  bytes: number
+  expiredEntries: number
+  expiredFiles: number
+  expiredBytes: number
+  oldestDeletedAt?: number
+}
+
+/** Read-only report of reclaimable local data. */
+export interface StorageAudit {
+  root: string
+  generatedAt: number
+  expiredDays: number
+  trash: {
+    history: StorageTrashSummary
+    gallery: StorageTrashSummary
+  }
+  thumbnails: {
+    files: number
+    bytes: number
+  }
+  orphans: {
+    files: number
+    bytes: number
+  }
+}
+
+/** Result of one storage cleanup operation. */
+export interface StorageCleanResult {
+  action: StorageCleanAction
+  removedFiles: number
+  freedBytes: number
+  purgedEntries: number
+  usage: StorageUsage
 }
 
 /** One persisted prompt version. */

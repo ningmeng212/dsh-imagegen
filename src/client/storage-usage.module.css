@@ -29,7 +29,26 @@
 .path { margin: 0; font-size: 11px; color: var(--dsw-alias-label-dimmed); overflow-wrap: anywhere; }
 .empty { margin: 0; font-size: 12px; color: var(--dsw-alias-label-dimmed); }
 .error { margin: 0; padding: 7px 9px; border-radius: 7px; background: #fdecec; color: #8b1d1d; font-size: 12px; overflow-wrap: anywhere; }
+.governance { display: grid; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.governanceHead { display: grid; gap: 2px; }
+.actionRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.actionText { display: grid; gap: 2px; min-width: 0; flex: 1 1 170px; }
+.actionLabel { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.actionMeta { font-size: 11px; color: var(--dsw-alias-label-dimmed); overflow-wrap: anywhere; }
+.actionButton {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.actionButton:disabled { opacity: .5; cursor: default; }
+.trashControls { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+.daysLabel { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.daysSelect { min-height: 28px; padding: 0 5px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; }
+.message { margin: 0; padding: 7px 9px; border-radius: 7px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 420px) {
   .row { grid-template-columns: minmax(48px, auto) 1fr auto; }
   .files { display: none; }
+  .actionRow { align-items: flex-start; }
+  .trashControls { justify-content: flex-start; }
 }
