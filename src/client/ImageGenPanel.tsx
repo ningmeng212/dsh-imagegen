@@ -20,6 +20,8 @@ import { readHistorySelection, writeHistorySelection } from './history-selection
 import { newStudioRun, orderedStudioChoices, readStudioRuns, replaceStudioSlot, slotsForTask, studioRetryRequest, studioTaskIds, writeStudioRuns, type StudioRun, type StudioRuns, type StudioSlot } from './studio-state.ts'
 import { MaskEditor } from './MaskEditor.tsx'
 import { redactImageWithMask, redactedImage } from './image-redaction.ts'
+import { OutpaintDialog } from './OutpaintDialog.tsx'
+import { createOutpaintAssets, type OutpaintRatio } from './outpaint.ts'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
@@ -1007,6 +1009,10 @@ export function ImageGenPanel(props: {
   const [privacyMode, setPrivacyMode] = useState(false)
   const [imageMenu, setImageMenu] = useState<{ x: number; y: number; groups: ImageMenuGroup[] } | null>(null)
   const [redactTarget, setRedactTarget] = useState<GeneratedImage | null>(null)
+  const [outpaintTarget, setOutpaintTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
+  const [outpaintBusy, setOutpaintBusy] = useState(false)
+  const [outpaintError, setOutpaintError] = useState('')
+  const pendingEditMaskRef = useRef<{ dataUrl: string; mask: string } | null>(null)
   const [exportImage, setExportImage] = useState<GeneratedImage | null>(null)
   const [rerunBusy, setRerunBusy] = useState(false)
   const [batchExportBusy, setBatchExportBusy] = useState(false)
@@ -1067,6 +1073,7 @@ export function ImageGenPanel(props: {
         [
           { id: 'copy', label: tt('image.copy'), onSelect: () => { void copyImage(image) } },
           { id: 'redact', label: tt('redact.menu'), onSelect: () => { setRedactTarget(image) } },
+          { id: 'outpaint', label: tt('outpaint.menu'), onSelect: () => { setImageMenu(null); setOutpaintError(''); setOutpaintTarget({ image, source: request }) } },
           ...(privacyMode ? [] : [{ id: 'share', label: tt('share.image'), onSelect: () => { setShareImage(image) } }]),
           ...(galleryViewingId === null ? [
             { id: 'gallery', label: tt('gallery.add'), onSelect: () => { void addToGallery(image, request) } },
@@ -1100,6 +1107,33 @@ export function ImageGenPanel(props: {
     if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current)
     copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), 2500)
   }
+  const applyOutpaint = async (ratio: OutpaintRatio): Promise<void> => {
+    const target = outpaintTarget
+    if (target === null || outpaintBusy) return
+    setOutpaintBusy(true)
+    setOutpaintError('')
+    try {
+      const assets = await createOutpaintAssets(srcOf(target.image), ratio)
+      if (assets === undefined) {
+        setOutpaintError(tt('outpaint.sameRatio'))
+        return
+      }
+      const alreadyReferenced = editSource === assets.image
+      pendingEditMaskRef.current = alreadyReferenced ? null : { dataUrl: assets.image, mask: assets.mask }
+      setEditMask(assets.mask)
+      setMaskEditorOpen(false)
+      continueEditing(target.image, target.source)
+      editReferences.replace({ dataUrl: assets.image, name: 'outpaint.png', bytes: Math.floor(assets.image.length * 3 / 4),
+        parentId: target.image.historyId, parentImageIndex: target.image.historyImageIndex ?? 0 })
+      setPrompt(tt('outpaint.prompt'))
+      setError(null)
+      setOutpaintTarget(null)
+    } catch (caught) {
+      setOutpaintError(errorMessage(caught))
+    } finally {
+      setOutpaintBusy(false)
+    }
+  }
   const [galleryConversationAddingId, setGalleryConversationAddingId] = useState<string | null>(null)
   const [historyConversationAddingId, setHistoryConversationAddingId] = useState<string | null>(null)
   const [conversationMessage, setConversationMessage] = useState<string | null>(null)
@@ -1130,7 +1164,17 @@ export function ImageGenPanel(props: {
   const [reverseReferenceId, setReverseReferenceId] = useState('')
   const reverseReference = editReferences.images.find(image => image.id === reverseReferenceId) ?? editReferences.images[0]
   const referenceSection = useRef<HTMLElement>(null)
-  useEffect(() => { setEditMask(undefined); setMaskEditorOpen(false) }, [editSource])
+  useEffect(() => {
+    const pending = pendingEditMaskRef.current
+    if (pending !== null && pending.dataUrl === editSource) {
+      pendingEditMaskRef.current = null
+      setEditMask(pending.mask)
+      setMaskEditorOpen(false)
+      return
+    }
+    setEditMask(undefined)
+    setMaskEditorOpen(false)
+  }, [editSource])
   // Submission is brief; actual generation stays visible until the host
   // queue reports that every queued/running task has finished.
   const [submitting, setSubmitting] = useState(false)
@@ -5400,6 +5444,9 @@ export function ImageGenPanel(props: {
       {redactTarget !== null ? <MaskEditor src={srcOf(redactTarget)} title={tt('redact.title')} hint={tt('redact.hint')} applyLabel={tt('redact.apply')}
         onClose={() => { setRedactTarget(null) }}
         onApply={mask => { const target = redactTarget; setRedactTarget(null); void applyRedaction(target, mask) }} /> : null}
+      {outpaintTarget !== null ? <OutpaintDialog src={srcOf(outpaintTarget.image)} busy={outpaintBusy} error={outpaintError}
+        onClose={() => { if (!outpaintBusy) { setOutpaintTarget(null); setOutpaintError('') } }}
+        onApply={ratio => { void applyOutpaint(ratio) }} /> : null}
       {libraryOpen ? (
         <TemplateLibrary
           api={api}
