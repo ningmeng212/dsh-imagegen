@@ -5525,7 +5525,7 @@ export function ImageGenPanel(props: {
         )
         : null}
 
-      {active && statsOpen ? <HistoryStatsDialog entries={history} api={api} configured={shareConfigured} onClose={() => { setStatsOpen(false) }} /> : null}
+      {active && statsOpen ? <HistoryStatsDialog entries={history} gallery={gallery} api={api} configured={shareConfigured} onClose={() => { setStatsOpen(false) }} /> : null}
       {active && costOpen ? <UsageCostDialog api={api} onClose={() => { setCostOpen(false) }} /> : null}
       {active && exportImage !== null ? <ImageExportDialog image={exportImage} onClose={() => { setExportImage(null) }} /> : null}
       {active && queueDialogOpen ? (

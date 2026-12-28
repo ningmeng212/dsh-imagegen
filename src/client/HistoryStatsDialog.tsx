@@ -7,6 +7,7 @@ import { openImageGenConfig } from './config-entry.tsx'
 import { tt } from './helpers.ts'
 import { renderHistoryShareCard, SHARE_CARD_STYLES, statsDateRange, statsDateTick, type ShareCardStyle } from './history-share-card.ts'
 import { historyHeatmap, historyStats, type HistoryHeatmap, type HistoryStats, type StatsPeriod } from './history-stats.ts'
+import { modelLeaderboard, UNKNOWN_MODEL } from './model-leaderboard.ts'
 import { copyGeneratedImage } from './image-clipboard.ts'
 import { bytesFromBase64, downloadBlob, imageExtension } from './result-board.ts'
 import css from './history-stats.module.css'
@@ -97,13 +98,18 @@ function StatsHeatmap({ heatmap }: { heatmap: HistoryHeatmap }) {
   </div>
 }
 
+function formatDuration(ms: number | null): string {
+  if (ms === null) return '—'
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
+}
+
 const styleLabels = {
   cream: 'stats.styleCream',
   lavender: 'stats.styleLavender',
   calendar: 'stats.styleCalendar',
 } as const
 
-export function HistoryStatsDialog({ entries, ...context }: ShareContext & { entries: HistoryEntry[] }) {
+export function HistoryStatsDialog({ entries, gallery = [], ...context }: ShareContext & { entries: HistoryEntry[]; gallery?: HistoryEntry[] }) {
   const [period, setPeriod] = useState<StatsPeriod>('week')
   const [snapshot, setSnapshot] = useState<HistoryStats | null>(null)
   const [style, setStyle] = useState<ShareCardStyle>('cream')
@@ -112,6 +118,7 @@ export function HistoryStatsDialog({ entries, ...context }: ShareContext & { ent
   const card = rendered?.style === style ? rendered : null
   const stats = useMemo(() => historyStats(entries, period, new Date()), [entries, period])
   const heatmap = useMemo(() => historyHeatmap(entries, new Date()), [entries])
+  const leaderboard = useMemo(() => modelLeaderboard(entries, gallery, period, new Date()), [entries, gallery, period])
   const average = stats.days.length === 0 ? 0 : Math.round((stats.total / stats.days.length) * 10) / 10
   useEffect(() => {
     if (snapshot === null) return
@@ -157,6 +164,37 @@ export function HistoryStatsDialog({ entries, ...context }: ShareContext & { ent
           <StatsHeatmap heatmap={heatmap} />
         </section>
       </div>
+      <section className={`${css.panel} ${css.leaderboard}`} data-stats-leaderboard="">
+        <div className={css.panelHead}><h3>{tt('stats.leaderboardTitle')}</h3><span>{tt('stats.leaderboardHint')}</span></div>
+        {leaderboard.length === 0
+          ? <p className={css.notice}>{tt('stats.leaderboardEmpty')}</p>
+          : <div className={css.leaderboardWrap}>
+            <table className={css.leaderboardTable}>
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">{tt('stats.leaderboardModel')}</th>
+                  <th scope="col">{tt('stats.leaderboardRuns')}</th>
+                  <th scope="col">{tt('stats.leaderboardImages')}</th>
+                  <th scope="col">{tt('stats.leaderboardAvg')}</th>
+                  <th scope="col">{tt('stats.leaderboardGallery')}</th>
+                  <th scope="col">{tt('stats.leaderboardAdoption')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {leaderboard.map((row, index) => <tr key={row.model}>
+                  <td className={css.rank}>{index + 1}</td>
+                  <td className={css.modelName}>{row.model === UNKNOWN_MODEL ? tt('stats.leaderboardUnknown') : row.model}</td>
+                  <td>{row.runs}</td>
+                  <td>{row.images}</td>
+                  <td>{formatDuration(row.averageDurationMs)}</td>
+                  <td>{row.galleryImages}</td>
+                  <td>{row.adoptionRate === null ? '—' : `${Math.round(row.adoptionRate * 100)}%`}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>}
+      </section>
       <div className={css.footer}>
         <button type="button" className={css.primary} data-share-stats="" onClick={() => { setSnapshot(stats) }}>
           {tt('stats.share')} <ArrowRight size={17} aria-hidden="true" />

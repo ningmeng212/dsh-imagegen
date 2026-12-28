@@ -402,6 +402,14 @@
 .heatmapLegend i[data-level="3"] { background: #da774d; }
 .heatmapLegend i[data-level="4"] { background: #b84b26; }
 .dashboard + .footer { margin-top: 14px; }
+.leaderboard { margin-top: 14px; }
+.leaderboardWrap { overflow-x: auto; }
+.leaderboardTable { width: 100%; border-collapse: collapse; font-size: 12px; }
+.leaderboardTable th { padding: 6px 8px; color: #9b7c68; font-size: 10.5px; font-weight: 700; text-align: right; white-space: nowrap; }
+.leaderboardTable td { padding: 7px 8px; border-top: 1px solid var(--line); color: #5e4636; text-align: right; white-space: nowrap; }
+.leaderboardTable th:nth-child(2), .leaderboardTable td:nth-child(2) { text-align: left; }
+.leaderboardTable td.rank { color: #b0907c; font-variant-numeric: tabular-nums; }
+.leaderboardTable td.modelName { max-width: 260px; overflow: hidden; font-weight: 700; text-overflow: ellipsis; }
 
 @media (max-width: 820px) {
   .heroBody { grid-template-columns: 1fr; gap: 12px; }
