@@ -874,7 +874,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
           </span>
           {/* Which build is actually loaded: the fastest way to tell a stale
               client bundle from a broken setting when a user reports "no effect". */}
-          <span className={css.versionBadge} data-plugin-version={PLUGIN_VERSION}>v{PLUGIN_VERSION}</span>
+          <span className={css.versionBadge} data-plugin-version={PLUGIN_VERSION} title={t('settings.forkUpdateDisabled')}>v{PLUGIN_VERSION}</span>
         </div>
         <div className={css.summaryGrid}>
           {summaryItems.map(item => (

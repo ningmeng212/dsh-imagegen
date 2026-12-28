@@ -11,6 +11,10 @@ export type { UpdateInfo } from './protocol.ts'
 export const CURRENT_VERSION = PLUGIN_VERSION
 export const PACKAGE_NAME = '@dickpy/dsh-imagegen'
 export const RELEASES_URL = 'https://api.github.com/repos/dickpy/dsh-imagegen/releases/latest'
+/** This fork carries local changes; upstream releases must never replace it. */
+export const UPDATES_ENABLED = false
+export const UPDATES_DISABLED_MESSAGE = '自动更新已禁用：这是本地二开版本，内置更新器原先指向上游 dickpy/dsh-imagegen，会覆盖本地改动。请使用本地构建或自有发布包手动安装。'
+export const FORK_RELEASES_URL = 'https://github.com/ningmeng212/dsh-imagegen/releases'
 
 const CHECK_TIMEOUT_MS = 10_000
 const CACHE_TTL_MS = 15 * 60_000
@@ -61,6 +65,14 @@ function normalizedReleaseVersion(tag: unknown): string | undefined {
 
 /** Read the latest stable GitHub Release, with a short host-side cache. */
 export async function checkForUpdate(fetchFn: typeof fetch = fetch, now = Date.now()): Promise<UpdateInfo> {
+  if (!UPDATES_ENABLED) {
+    return {
+      currentVersion: CURRENT_VERSION,
+      latestVersion: CURRENT_VERSION,
+      updateAvailable: false,
+      releaseUrl: FORK_RELEASES_URL,
+    }
+  }
   if (cached !== undefined && cached.expiresAt > now) return cached.value
   const response = await fetchFn(RELEASES_URL, {
     headers: {
@@ -135,6 +147,7 @@ export function installUpdate(
   env: NodeJS.ProcessEnv = process.env,
   host: UpdateHostContext = {},
 ): Promise<void> {
+  if (!UPDATES_ENABLED) return Promise.reject(new Error(UPDATES_DISABLED_MESSAGE))
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) return Promise.reject(new Error('invalid update version'))
   const { profile, installMode } = updateInstallTarget(argv, env, host)
   const command = process.platform === 'win32' ? 'dsh.cmd' : 'dsh'
