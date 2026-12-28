@@ -23,6 +23,7 @@ import type { UpstreamConfig } from './engine.ts'
 import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, polishPrompt, type PromptEndpoint, type PromptEndpointOverride } from './prompt-enhancer.ts'
 import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { normalizeImageModels } from './image-models.ts'
+import { normalizeNativeQualityTier } from './model-catalog.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
 import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCategory, deleteHistoryCategory, emptyHistoryTrash, listHistory, listHistoryCategories, listHistoryTrash, purgeHistory, readHistoryImage, readHistoryThumb, removeHistory, removeHistoryMany, renameHistoryCategory, renameHistoryTitle, restoreHistory, saveHistoryThumb } from './history-store.ts'
 import { sanitizeRefName } from './ref-name.ts'
@@ -412,6 +413,9 @@ function parseGenerateRequest(body: Record<string, unknown>): GenerateRequest | 
     prompt,
     size: typeof body.size === 'string' ? body.size : 'auto',
     quality: typeof body.quality === 'string' ? body.quality : 'auto',
+    ...typeof body.qualityTier === 'string' && body.qualityTier.trim() !== ''
+      ? { qualityTier: normalizeNativeQualityTier(body.qualityTier) }
+      : {},
     n: typeof body.n === 'number' ? body.n : 1,
     detail: typeof body.detail === 'string' ? body.detail : '',
     ...typeof body.image === 'string' && body.image !== '' ? { image: body.image } : {},
@@ -523,6 +527,9 @@ function parseHistoryEntryInput(body: Record<string, unknown>): HistoryEntryInpu
     prompt: entry.prompt,
     size: entry.size,
     quality: entry.quality,
+    ...typeof entry.qualityTier === 'string' && entry.qualityTier.trim() !== ''
+      ? { qualityTier: normalizeNativeQualityTier(entry.qualityTier) }
+      : {},
     detail: entry.detail,
     n: entry.n,
     images,

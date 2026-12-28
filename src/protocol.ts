@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.34.3'
+export const PLUGIN_VERSION = '1.35.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -411,6 +411,8 @@ export interface ImageRecipe {
   channelId: string
   size: string
   quality: string
+  /** Upstream-native quality preset for models that support one. */
+  qualityTier?: string
   n: number
   detail: string
   references: RecipeReference[]
@@ -432,6 +434,8 @@ export interface ImageRecipeFile {
   channelId: string
   size: string
   quality: string
+  /** Upstream-native quality preset for models that support one. */
+  qualityTier?: string
   n: number
   detail: string
   references: RecipeReference[]
@@ -1191,6 +1195,8 @@ export interface CanvasNodeMetadata {
   channelId?: string
   size?: string
   quality?: string
+  /** Upstream-native quality tier for models that expose one. */
+  qualityTier?: string
   /** Config nodes: how many images to generate (1-4). */
   count?: number
   /** Config nodes: generation mode (image) or plain writing (text). */
@@ -1348,6 +1354,12 @@ export interface GenerateRequest extends EcommerceTaskMeta, IterationMeta {
    *  size for Seedream, size + quality for GPT Image 2+, and quality for
    *  other OpenAI-compatible models). */
   quality: string
+  /**
+   * Upstream-native quality preset (e.g. gpt-image-2.6-sunburst:
+   * auto | low | medium | high | xhigh | max). Separate from `quality`,
+   * which still selects the clarity/output-size target.
+   */
+  qualityTier?: string
   /** Number of images, 1-4. */
   n: number
   /**
@@ -1357,7 +1369,7 @@ export interface GenerateRequest extends EcommerceTaskMeta, IterationMeta {
    */
   detail: string
   /** Explicit fields from a host-side Agent tool call; these win over matching channel overrides. */
-  toolOverrides?: Array<'size' | 'quality' | 'detail'>
+  toolOverrides?: Array<'size' | 'quality' | 'qualityTier' | 'detail'>
   /** Reference image as a data URL (edit mode only). */
   image?: string
   /** PNG alpha mask matching the first reference; transparent pixels are editable. */
@@ -1617,6 +1629,8 @@ export interface HistoryEntry extends EcommerceTaskMeta, IterationMeta {
   title?: string
   size: string
   quality: string
+  /** Upstream-native quality preset when the model supports one. */
+  qualityTier?: string
   detail: string
   n: number
   images: HistoryImageRef[]
@@ -1650,6 +1664,8 @@ export interface HistoryEntryInput extends EcommerceTaskMeta, IterationMeta {
   prompt: string
   size: string
   quality: string
+  /** Upstream-native quality preset when the model supports one. */
+  qualityTier?: string
   detail: string
   n: number
   images: GeneratedImage[]

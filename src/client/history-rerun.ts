@@ -27,6 +27,7 @@ export function buildHistoryRerunRequest(
     prompt: entry.prompt,
     size: entry.size,
     quality: entry.quality,
+    ...(entry.qualityTier === undefined ? {} : { qualityTier: entry.qualityTier }),
     n: entry.n,
     detail: entry.detail,
     ...(target.channelId === '' ? {} : { channelId: target.channelId }),

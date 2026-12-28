@@ -11,7 +11,7 @@
 import { isChatCompletionsUrl, isModelScopeInference, resolveChannelProtocol, type ChannelProtocolPreference, type GeneratedImage, type GenerateRequest, type GenerateResult } from './protocol.ts'
 import { detectImageMime } from './image-format.ts'
 import { imageDimensions } from './image-dimensions.ts'
-import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFamily, promptCharLimit } from './model-catalog.ts'
+import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFamily, normalizeNativeQualityTier, promptCharLimit } from './model-catalog.ts'
 import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, upstreamEditReferenceLimit, usesJsonGenerationEdits } from './edit-reference-policy.ts'
 import { validImageExtraBody, type ImageExtraBody } from './image-extra-body.ts'
 import { bodyByteLength, excerptOf, networkErrorFields, readResponseExcerpt, readResponseText, recordDiagnostic, type DiagnosticPhase } from './diagnostics-store.ts'
@@ -585,12 +585,24 @@ function effectiveParams(request: GenerateRequest, upstream: UpstreamConfig): {
   const genericRelay = (capabilities.family === 'unknown' || capabilities.family === 'qwen' || capabilities.family === 'minimax')
     && !/^https?:\/\/api\.openai\.com(?:[:/]|$)/i.test(upstream.apiUrl.trim())
   const openaiSize = genericRelay ? GENERIC_IMAGE_SIZE_BY_RATIO[request.size] : openaiSizeFor(model, request.size, request.quality)
+  // Models with native upstream quality tiers (gpt-image-2.6-sunburst) send
+  // the chosen tier verbatim as `quality`. Clarity (`request.quality`) still
+  // drives the output size above; the legacy 1k/2k/4k → low/medium/high
+  // mapping remains the fallback for older stored requests without a tier.
+  const nativeQuality = capabilities.nativeQualityTiers.length > 0
+    && typeof request.qualityTier === 'string' && request.qualityTier.trim() !== ''
+    ? normalizeNativeQualityTier(request.qualityTier)
+    : undefined
   return {
     model,
     ...openaiSize !== undefined ? { size: openaiSize } : {},
-    ...request.quality === '1k' ? { quality: 'low' } : {},
-    ...request.quality === '2k' ? { quality: 'medium' } : {},
-    ...request.quality === '4k' ? { quality: 'high' } : {},
+    ...nativeQuality !== undefined
+      ? { quality: nativeQuality }
+      : {
+          ...request.quality === '1k' ? { quality: 'low' } : {},
+          ...request.quality === '2k' ? { quality: 'medium' } : {},
+          ...request.quality === '4k' ? { quality: 'high' } : {},
+        },
     ...request.detail !== '' ? { detail: request.detail } : {},
     ...preferences,
   }
@@ -1047,7 +1059,7 @@ function applyImageExtraBody(body: Record<string, unknown> | FormData, extra: Im
     const toolOwnsKey = ((key === 'aspect_ratio' || key === 'image_size' && jsonEdit) && explicit.includes('size'))
       || (key === 'size' && (explicit.includes('size')
         || (['gpt-image', 'sensenova', 'seedream'].includes(family) && explicit.includes('quality'))))
-      || (['quality', 'image_size', 'resolution'].includes(key) && explicit.includes('quality'))
+      || (['quality', 'image_size', 'resolution'].includes(key) && (explicit.includes('quality') || explicit.includes('qualityTier')))
       || (key === 'detail' && explicit.includes('detail'))
     if (alreadySet && toolOwnsKey) continue
     if (form !== undefined) {
@@ -1111,6 +1123,7 @@ async function requestOneImage(
         prompt: request.prompt,
         image: request.image,
         ...(imageSize === undefined ? {} : { image_size: imageSize }),
+        ...(params.quality === undefined || request.qualityTier === undefined ? {} : { quality: params.quality }),
         num_inference_steps: 20,
         guidance_scale: 7.5,
       }
@@ -2413,6 +2426,7 @@ function requestExcerptFor(request: GenerateRequest, body: BodyInit | undefined)
     prompt: request.prompt,
     size: request.size,
     quality: request.quality,
+    ...(request.qualityTier === undefined ? {} : { qualityTier: request.qualityTier }),
     n: request.n,
   }
   if (request.image !== undefined) shape.referenceImages = 1 + (request.images?.length ?? 0)

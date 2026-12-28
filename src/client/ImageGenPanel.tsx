@@ -62,8 +62,10 @@ import {
   normalizeCount,
   normalizeDetail,
   normalizeQuality,
+  normalizeQualityTier,
   normalizeSize,
   qualityOptionsFor,
+  qualityTierOptionsFor,
   readGenerationSettings,
   writeGenerationSettings,
 } from './generation-settings.ts'
@@ -983,6 +985,7 @@ export function ImageGenPanel(props: {
   const [initialSettings] = useState(() => readGenerationSettings(settingsStorage()))
   const [size, setSize] = useState<string>(initialSettings.size)
   const [quality, setQuality] = useState<string>(initialSettings.quality)
+  const [qualityTier, setQualityTier] = useState<string>(initialSettings.qualityTier)
   const [count, setCount] = useState(initialSettings.count)
   const [detail, setDetail] = useState(initialSettings.detail)
   const [model, setModel] = useState<string>(initialSettings.model)
@@ -1419,6 +1422,7 @@ export function ImageGenPanel(props: {
     writeGenerationSettings(settingsStorage(), {
       size,
       quality,
+      qualityTier,
       count,
       detail,
       model,
@@ -1426,7 +1430,7 @@ export function ImageGenPanel(props: {
       compareEnabled,
       compareModels,
     })
-  }, [size, quality, count, detail, model, modelChannelId, compareEnabled, compareModels])
+  }, [size, quality, qualityTier, count, detail, model, modelChannelId, compareEnabled, compareModels])
 
   const currentGalleryFolder = galleryFolders.find(folder => folder.id === galleryFolderFilter)
   const galleryFolderCounts = useMemo(() => {
@@ -2111,6 +2115,7 @@ export function ImageGenPanel(props: {
       prompt: promptText,
       size: activeSizes.some(option => option === size) ? size : 'auto',
       quality: activeQuality,
+      ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
       n: count,
       detail,
       ...(tab === 'edit' && editMask !== undefined ? { mask: editMask } : {}),
@@ -2196,6 +2201,7 @@ export function ImageGenPanel(props: {
       ...targetCategory === undefined ? {} : { categoryId: targetCategory },
       size: activeSizes.some(option => option === size) ? size : 'auto',
       quality: activeQuality,
+      ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
       n: count,
       detail,
       ...(tab === 'edit' && editMask !== undefined ? { mask: editMask } : {}),
@@ -2284,6 +2290,7 @@ export function ImageGenPanel(props: {
         prompt: ecommerceSlotPrompt(ecommerce, slot, index),
         size: ecommerce.size,
         quality: activeQuality,
+        ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
         n: 1,
         detail,
         ...(selectedChoice.channelId === '' ? {} : { channelId: selectedChoice.channelId }),
@@ -2374,6 +2381,7 @@ export function ImageGenPanel(props: {
           prompt: item.prompt,
           size: item.size,
           quality: item.quality,
+          ...item.qualityTier === undefined ? {} : { qualityTier: item.qualityTier },
           detail: item.detail,
           n: 1,
           ...item.channelId !== undefined ? { channelId: item.channelId } : {},
@@ -2544,6 +2552,7 @@ export function ImageGenPanel(props: {
     setPrompt(entry.prompt)
     setSize(normalizeSize(entry.size))
     setQuality(normalizeQuality(entry.quality))
+    setQualityTier(normalizeQualityTier(entry.qualityTier))
     setCount(normalizeCount(entry.n))
     setDetail(normalizeDetail(entry.detail))
     setModel(restored.model)
@@ -2569,6 +2578,7 @@ export function ImageGenPanel(props: {
     channelId: modelChannelId,
     size,
     quality,
+    ...(qualityTier === 'auto' ? {} : { qualityTier }),
     n: count,
     detail,
     references: generationMode === 'edit'
@@ -2584,6 +2594,7 @@ export function ImageGenPanel(props: {
     setPrompt(recipe.prompt)
     setSize(normalizeSize(recipe.size))
     setQuality(normalizeQuality(recipe.quality))
+    setQualityTier(normalizeQualityTier(recipe.qualityTier))
     setCount(normalizeCount(recipe.n))
     setDetail(normalizeDetail(recipe.detail))
     setModel(restored.model)
@@ -3155,12 +3166,13 @@ export function ImageGenPanel(props: {
       return
     }
     const sourceRefName = sanitizeRefName(editReferences.images.map(image => image.name).join('、'))
-    const source: Pick<GenerateRequest, 'mode' | 'model' | 'prompt' | 'size' | 'quality' | 'detail' | 'refName' | 'channelId' | 'channel'> = entry ?? viewingEntry ?? {
+    const source: Pick<GenerateRequest, 'mode' | 'model' | 'prompt' | 'size' | 'quality' | 'qualityTier' | 'detail' | 'refName' | 'channelId' | 'channel'> = entry ?? viewingEntry ?? {
       mode: tab === 'edit' ? 'edit' as GenerateMode : 'text' as GenerateMode,
       model,
       prompt: prompt.trim(),
       size,
       quality: activeQuality,
+      ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
       detail,
       ...sourceRefName === undefined ? {} : { refName: sourceRefName },
     }
@@ -3174,6 +3186,7 @@ export function ImageGenPanel(props: {
         prompt: source.prompt,
         size: source.size,
         quality: source.quality,
+        ...source.qualityTier === undefined ? {} : { qualityTier: source.qualityTier },
         detail: source.detail,
         n: 1,
         images: [image],
@@ -3484,6 +3497,8 @@ export function ImageGenPanel(props: {
     : editTargetChoices
   const activeQualities = qualityOptionsFor(qualityTargetChoices.map(upstreamIdForChoice))
   const activeQuality = activeQualities.some(option => option === quality) ? quality : 'auto'
+  const activeQualityTiers = qualityTierOptionsFor(qualityTargetChoices.map(upstreamIdForChoice))
+  const activeQualityTier = activeQualityTiers.some(option => option === qualityTier) ? qualityTier : 'auto'
   const openCompareDrawer = (): void => {
     setCompareDrawerOpen(true)
     if (!compareEnabled) {
@@ -4663,6 +4678,24 @@ export function ImageGenPanel(props: {
                   ))}
                 </div>
               </div>
+              {activeQualityTiers.length > 0 ? (
+                <div className={css.paramGroup}>
+                  <span className={css.paramLabel}>{tt('params.qualityTier')}</span>
+                  <div className={css.optionRow}>
+                    {activeQualityTiers.map(option => (
+                      <Pill
+                        key={option}
+                        active={activeQualityTier === option}
+                        onClick={() => { setQualityTier(option) }}
+                        className={css.optionPill}
+                      >
+                        {tt(`qualityTier.${option}` as const)}
+                      </Pill>
+                    ))}
+                  </div>
+                  <span className={css.paramHint}>{tt('qualityTier.hint')}</span>
+                </div>
+              ) : null}
               <div className={css.paramGroup}>
                 <span className={css.paramLabel}>{tt('params.count')}</span>
                 <div className={css.optionRow}>
@@ -4793,6 +4826,7 @@ export function ImageGenPanel(props: {
               api={api}
               modelGroups={modelGroups}
               defaultChannelId={defaultChannelId}
+              resolveUpstream={(channelId, model) => upstreamIdForChoice({ channelId, model })}
               connected={connected}
               connectedChannelIds={connectedChannelIds}
               referenceLimitFor={referenceLimitFor}

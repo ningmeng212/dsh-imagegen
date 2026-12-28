@@ -6,7 +6,7 @@ import type { ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { AttachmentStore, ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-tools'
-import { describeModel, imageRatiosFor } from './model-catalog.ts'
+import { describeModel, imageRatiosFor, normalizeNativeQualityTier } from './model-catalog.ts'
 import { channelModelSupportsEdit, upstreamEditReferenceLimit } from './edit-reference-policy.ts'
 import { ImageGenError } from './engine.ts'
 import type { ImageGenerationRuntime, RuntimeChannel } from './generation-runtime.ts'
@@ -793,6 +793,7 @@ export function registerAgentImageTools(
         model: { type: 'string', description: 'One of the configured image models. Defaults to the configured default image model, or the first model when none is configured.' },
         size: { type: 'string', description: 'Aspect ratio such as 1:1, 16:9, 9:16, or auto.' },
         quality: { type: 'string', description: 'auto, 1k, 2k, 4k, or 8k. 8K requires a model that supports it (Nano Banana 3) and can take several minutes on a Gemini-native channel.' },
+        quality_tier: { type: 'string', description: 'Upstream-native quality tier for models that expose one (gpt-image-2.6-sunburst: auto, low, medium, high, xhigh, max). Separate from quality, which selects the clarity/output size.' },
         count: { type: 'integer', description: 'Number of images, 1 to 4. Defaults to 1.' },
         detail: { type: 'string', description: 'Optional provider detail value, for example standard or high.' },
         wait_for_completion: { type: 'boolean', description: 'Wait for images and return them in this tool result. Defaults to true; set false for background mode.' },
@@ -814,9 +815,13 @@ export function registerAgentImageTools(
           prompt: args.prompt.trim(),
           size: args.size ?? 'auto',
           quality: args.quality ?? 'auto',
+          ...(args.quality_tier === undefined ? {} : { qualityTier: normalizeNativeQualityTier(args.quality_tier) }),
           n: Math.min(4, Math.max(1, args.count ?? 1)),
           detail: args.detail ?? '',
-          toolOverrides: (['size', 'quality', 'detail'] as const).filter(key => args[key] !== undefined),
+          toolOverrides: [
+            ...(['size', 'quality', 'detail'] as const).filter(key => args[key] !== undefined),
+            ...(args.quality_tier === undefined ? [] : ['qualityTier' as const]),
+          ],
         })
         return taskResult(args.wait_for_completion === false ? task : await waitForTask(task.id, exec.signal, generationWaitTimeout(args.quality)))
       },
@@ -836,6 +841,7 @@ export function registerAgentImageTools(
         model: { type: 'string', description: 'One of the configured image models. Defaults to the configured default image model, or the first model when none is configured.' },
         size: { type: 'string', description: 'Aspect ratio such as 1:1, 16:9, 9:16, or auto.' },
         quality: { type: 'string', description: 'auto, 1k, 2k, 4k, or 8k. 8K requires a model that supports it (Nano Banana 3) and can take several minutes on a Gemini-native channel.' },
+        quality_tier: { type: 'string', description: 'Upstream-native quality tier for models that expose one (gpt-image-2.6-sunburst: auto, low, medium, high, xhigh, max). Separate from quality, which selects the clarity/output size.' },
         count: { type: 'integer', description: 'Number of images, 1 to 4. Defaults to 1.' },
         detail: { type: 'string', description: 'Optional provider detail value.' },
         wait_for_completion: { type: 'boolean', description: 'Wait for images and return them in this tool result. Defaults to true; set false for background mode.' },
@@ -879,9 +885,13 @@ export function registerAgentImageTools(
           prompt: args.prompt.trim(),
           size: args.size ?? 'auto',
           quality: args.quality ?? 'auto',
+          ...(args.quality_tier === undefined ? {} : { qualityTier: normalizeNativeQualityTier(args.quality_tier) }),
           n: Math.min(4, Math.max(1, args.count ?? 1)),
           detail: args.detail ?? '',
-          toolOverrides: (['size', 'quality', 'detail'] as const).filter(key => args[key] !== undefined),
+          toolOverrides: [
+            ...(['size', 'quality', 'detail'] as const).filter(key => args[key] !== undefined),
+            ...(args.quality_tier === undefined ? [] : ['qualityTier' as const]),
+          ],
           image: imageDataUrl(reference!),
           ...extra.length === 0 ? {} : { images: extra.map(image => imageDataUrl(image)) },
           ...reference!.ref.name === undefined ? {} : { refName: reference!.ref.name },

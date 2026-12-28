@@ -66,13 +66,15 @@ test('recipes reject empty prompts, bad references and unsupported versions', ()
 })
 
 test('recipe files round-trip through JSON', () => {
-  const saved = normalizeRecipe({ prompt: 'hello', name: 'Cat', mode: 'edit', size: '16:9', quality: '2k', n: 2, detail: 'high', references: [reference('cat.png')] })
+  const saved = normalizeRecipe({ prompt: 'hello', name: 'Cat', mode: 'edit', size: '16:9', quality: '2k', qualityTier: 'xhigh', n: 2, detail: 'high', references: [reference('cat.png')] })
   const stored = { ...saved, id: 'r1', createdAt: 10, updatedAt: 20 }
   const file = toRecipeFile(stored)
   assert.equal(file.schema, RECIPE_SCHEMA)
   assert.equal(file.version, RECIPE_VERSION)
   assert.equal(file.name, 'Cat')
+  assert.equal(file.qualityTier, 'xhigh')
   const parsed = parseRecipeFile(JSON.stringify(file))
+  assert.equal(parsed.qualityTier, 'xhigh')
   assert.deepEqual(parsed, { ...saved })
   assert.throws(() => parseRecipeFile('not json'), error => error instanceof RecipeValidationError && error.code === 'recipe-json-invalid')
 })

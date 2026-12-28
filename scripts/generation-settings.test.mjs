@@ -8,8 +8,10 @@ import {
   normalizeCount,
   normalizeDetail,
   normalizeQuality,
+  normalizeQualityTier,
   normalizeSize,
   qualityOptionsFor,
+  qualityTierOptionsFor,
   readGenerationSettings,
   writeGenerationSettings,
 } from '../src/client/generation-settings.ts'
@@ -37,6 +39,7 @@ test('#68 defaults are used when nothing was stored', () => {
   assert.deepEqual(defaultGenerationSettings(), {
     size: 'auto',
     quality: 'auto',
+    qualityTier: 'auto',
     count: 1,
     detail: '',
     model: '',
@@ -51,6 +54,7 @@ test('#68 a written selection reads back unchanged', () => {
   const settings = {
     size: '16:9',
     quality: '4k',
+    qualityTier: 'xhigh',
     count: 3,
     detail: 'high',
     model: 'gpt-image-2.6-flare',
@@ -111,6 +115,18 @@ test('8K is offered only when every target model supports Nano Banana 3 quality 
   assert.ok(!qualityOptionsFor(['gpt-image-2']).includes('8k'))
   assert.ok(!qualityOptionsFor(['nanobanana3', 'gpt-image-2']).includes('8k'))
   assert.ok(!qualityOptionsFor([]).includes('8k'))
+})
+
+test('native quality tiers are offered only for gpt-image-2.6-sunburst targets', () => {
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst']), ['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(qualityTierOptionsFor(['packapi/gpt-image-2.6-sunburst']), ['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst', 'gpt-image-2.6-sunburst']), ['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst', 'gpt-image-2']), [])
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2']), [])
+  assert.deepEqual(qualityTierOptionsFor([]), [])
+  assert.equal(normalizeQualityTier('XHIGH'), 'xhigh')
+  assert.equal(normalizeQualityTier('nonsense'), 'auto')
+  assert.equal(normalizeQualityTier(undefined), 'auto')
 })
 
 test('#68 malformed payloads degrade to defaults instead of throwing', () => {

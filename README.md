@@ -86,6 +86,8 @@ dsh plugin --profile web add @dickpy/dsh-imagegen
 
 GPT Image 2 及以上版本会按「比例 + 清晰度」发送实际像素尺寸，例如 16:9 的 2K 为 2560×1440、4K 为 3840×2160；方图 4K 受总像素上限约束，为 2880×2880。1K 与自动档沿用原行为；比例选「自动」时由上游决定尺寸。超过 2K 的输出为上游实验能力，最终支持情况取决于所用渠道。
 
+`gpt-image-2.6-sunburst` 还支持上游原生质量档位：除聚焦输出像素尺寸的「清晰度」外，界面会额外显示「质量档位」（auto / low / medium / high / xhigh / max），并把所选值写入上游 `quality` 字段；清晰度仍按上面的比例规则决定输出尺寸。Agent 的 `generate_image` / `edit_image` 可用 `quality_tier` 传同样的六档值；无限画布和图片配方也会保留该选择。其他模型不显示这个选项。
+
 Google Nano Banana 3（`nanobanana3` / `gemini-nano-banana-3`，含中转的 `google/gemini-nano-banana-3` 与 `runware/google-gemini-nano-banana-3`）已适配：支持官方 14 种宽高比、1K/2K/4K/8K 清晰度，以及最多 14 张参考图。8K 只在所选模型支持时显示；参考图受单张 10 MB、合计 30 MB 的限制，网关是否真正接受 14 张或更大的请求体以实际渠道为准。
 
 渠道协议现在有四档，按网关实际能力选择：

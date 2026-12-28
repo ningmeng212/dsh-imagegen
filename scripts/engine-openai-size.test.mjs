@@ -99,6 +99,35 @@ test('automatic, empty and unrecognized aspect ratios omit size at every tier', 
   }
 })
 
+test('gpt-image-2.6-sunburst forwards the six native quality tiers independently of clarity', async t => {
+  const calls = captureRequests(t)
+  for (const tier of ['auto', 'low', 'medium', 'high', 'xhigh', 'max']) {
+    await generateImage(upstream, { ...request, model: 'gpt-image-2.6-sunburst', quality: '4k', qualityTier: tier })
+    assert.equal(calls.at(-1).body.quality, tier)
+    assert.equal(calls.at(-1).body.size, '3840x2160')
+  }
+  await generateImage(upstream, { ...request, model: 'gpt-image-2.6-sunburst', quality: '4k', qualityTier: 'bogus' })
+  assert.equal(calls.at(-1).body.quality, 'auto')
+  await generateImage(upstream, { ...request, model: 'gpt-image-2.6-sunburst', quality: '4k' })
+  assert.equal(calls.at(-1).body.quality, 'high')
+  await generateImage(upstream, { ...request, model: 'gpt-image-2', quality: '4k', qualityTier: 'max' })
+  assert.equal(calls.at(-1).body.quality, 'high')
+})
+
+test('gpt-image-2.6-sunburst native quality tiers reach multipart edits', async t => {
+  const calls = captureRequests(t)
+  await generateImage(upstream, {
+    ...request,
+    mode: 'edit',
+    model: 'gpt-image-2.6-sunburst',
+    image: `data:image/png;base64,${png}`,
+    quality: '2k',
+    qualityTier: 'xhigh',
+  })
+  assert.equal(calls.at(-1).body.quality, 'xhigh')
+  assert.equal(calls.at(-1).body.size, '2560x1440')
+})
+
 test('size capabilities follow the resolved upstream id, including the default model', async t => {
   const calls = captureRequests(t)
   await generateImage(upstream, { ...request, model: 'my-image-model', upstream: 'gpt-image-2.5-sunburst' })

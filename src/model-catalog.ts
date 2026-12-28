@@ -10,6 +10,15 @@
 
 export type ModelFamily = 'gpt-image' | 'dall-e' | 'grok' | 'nanobanana' | 'seedream' | 'sensenova' | 'zhipu' | 'qwen' | 'minimax' | 'cloudflare' | 'unknown'
 
+/**
+ * Native upstream quality tiers for models that pass a `quality` value
+ * straight through (for example gpt-image-2.6-sunburst). These are separate
+ * from {@link ModelCatalogEntry.qualityTiers}, which are the panel clarity
+ * targets (1K/2K/4K/8K) mapped onto output size or an upstream shorthand.
+ */
+export const NATIVE_QUALITY_TIERS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type NativeQualityTier = typeof NATIVE_QUALITY_TIERS[number]
+
 /** Capability/identity annotation for one model id. */
 export interface ModelCatalogEntry {
   /** Family the request is shaped for. */
@@ -30,9 +39,11 @@ export interface ModelCatalogEntry {
   supportsPromptExtend: boolean
   /** Quality tiers the family interprets natively. */
   qualityTiers: string[]
+  /** Upstream-native quality presets; empty when the model has no separate tier dial. */
+  nativeQualityTiers: NativeQualityTier[]
 }
 
-type OptionalCapabilities = 'supportsWatermarkToggle' | 'supportsPromptExtend'
+type OptionalCapabilities = 'supportsWatermarkToggle' | 'supportsPromptExtend' | 'nativeQualityTiers'
 type FamilyDescription = Omit<ModelCatalogEntry, OptionalCapabilities> & Partial<Pick<ModelCatalogEntry, OptionalCapabilities>>
 
 const ENTRIES: Record<Exclude<ModelFamily, 'unknown'>, Omit<FamilyDescription, 'family'>> = {
@@ -215,7 +226,10 @@ export const ALL_IMAGE_RATIOS = EXTENDED_NANO_RATIOS
 /** Classify one upstream model id into its request-shaping family. */
 function describeFamily(model: string): FamilyDescription {
   const id = familyIdOf(model)
-  if (/^gpt-image/i.test(id)) return { family: 'gpt-image', ...ENTRIES['gpt-image'] }
+  if (/^gpt-image/i.test(id)) {
+    const native = /^gpt-image-2\.6-sunburst(?:[-_.]|$)/i.test(id) ? [...NATIVE_QUALITY_TIERS] : []
+    return { family: 'gpt-image', ...ENTRIES['gpt-image'], ...native.length > 0 ? { nativeQualityTiers: native } : {} }
+  }
   if (/^dall-e/i.test(id)) return { family: 'dall-e', ...ENTRIES['dall-e'] }
   if (/^grok-imagine(?:-|$)/.test(id)) return { family: 'grok', ...ENTRIES.grok }
   if (/^(?:(?:google-)?gemini-)?nano-?banana/i.test(id) || NANOBANANA_GEMINI_IDS.has(id)) {
@@ -237,7 +251,20 @@ function describeFamily(model: string): FamilyDescription {
 
 /** Shared capability source for request shaping and channel controls. */
 export function describeModel(model: string): ModelCatalogEntry {
-  return { supportsWatermarkToggle: false, supportsPromptExtend: false, ...describeFamily(model) }
+  return { supportsWatermarkToggle: false, supportsPromptExtend: false, nativeQualityTiers: [], ...describeFamily(model) }
+}
+
+/** Upstream-native quality presets supported by the model, if any. */
+export function nativeQualityTiersFor(model: string): NativeQualityTier[] {
+  const tiers = describeModel(model).nativeQualityTiers
+  return tiers.length > 0 ? [...tiers] : []
+}
+
+/** Normalize a stored/API quality-tier value; unsupported values become auto. */
+export function normalizeNativeQualityTier(value: unknown): NativeQualityTier {
+  if (typeof value !== 'string') return 'auto'
+  const normalized = value.trim().toLowerCase()
+  return (NATIVE_QUALITY_TIERS as readonly string[]).includes(normalized) ? normalized as NativeQualityTier : 'auto'
 }
 
 /** Conservative fallback for providers whose /models response only has ids.

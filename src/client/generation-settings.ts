@@ -12,7 +12,7 @@
  * when the embedded shell blocks storage).
  */
 
-import { ALL_IMAGE_RATIOS, describeModel } from '../model-catalog.ts'
+import { ALL_IMAGE_RATIOS, NATIVE_QUALITY_TIERS, describeModel, nativeQualityTiersFor, normalizeNativeQualityTier, type NativeQualityTier } from '../model-catalog.ts'
 
 /** Aspect-ratio vocabulary, in display order (auto = let the model decide). */
 export const GENERATION_SIZES = ['auto', ...ALL_IMAGE_RATIOS] as const
@@ -26,6 +26,17 @@ export type GenerationQuality = typeof GENERATION_QUALITIES[number]
 export function qualityOptionsFor(models: readonly string[]): readonly GenerationQuality[] {
   const supports8k = models.length > 0 && models.every(model => describeModel(model).qualityTiers.includes('8K'))
   return GENERATION_QUALITIES.filter(option => option !== '8k' || supports8k)
+}
+
+/** Upstream-native quality tiers shared by every target model, if any. */
+export function qualityTierOptionsFor(models: readonly string[]): readonly NativeQualityTier[] {
+  if (models.length === 0) return []
+  return NATIVE_QUALITY_TIERS.filter(tier => models.every(model => nativeQualityTiersFor(model).includes(tier)))
+}
+
+/** Normalize a saved/passed native quality tier. */
+export function normalizeQualityTier(value: unknown): string {
+  return normalizeNativeQualityTier(value)
 }
 
 /** Detail passthrough levels ('' = omit the field). */
@@ -63,6 +74,7 @@ const LEGACY_QUALITY_TO_RES: Record<string, string> = {
 export interface GenerationSettings {
   size: string
   quality: string
+  qualityTier: string
   count: number
   detail: string
   /** Model alias chosen last ('' = never chosen, use the configured default). */
@@ -78,6 +90,7 @@ export function defaultGenerationSettings(): GenerationSettings {
   return {
     size: 'auto',
     quality: 'auto',
+    qualityTier: 'auto',
     count: GENERATION_COUNT_MIN,
     detail: '',
     model: '',
@@ -137,6 +150,7 @@ function sanitize(raw: unknown): GenerationSettings {
   const record = raw as Record<string, unknown>
   if (typeof record.size === 'string') settings.size = normalizeSize(record.size)
   if (typeof record.quality === 'string') settings.quality = normalizeQuality(record.quality)
+  if (record.qualityTier !== undefined) settings.qualityTier = normalizeQualityTier(record.qualityTier)
   if (record.count !== undefined) settings.count = normalizeCount(record.count)
   if (typeof record.detail === 'string') settings.detail = normalizeDetail(record.detail)
   if (typeof record.model === 'string') settings.model = record.model.trim()

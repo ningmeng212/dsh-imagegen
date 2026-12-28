@@ -65,6 +65,7 @@ interface StoredEntry {
   title?: string
   size: string
   quality: string
+  qualityTier?: string
   detail: string
   n: number
   images: StoredImage[]
@@ -360,6 +361,7 @@ function toWire(entry: StoredEntry): HistoryEntry {
     ...entry.title === undefined ? {} : { title: entry.title },
     size: entry.size,
     quality: entry.quality,
+    ...entry.qualityTier === undefined ? {} : { qualityTier: entry.qualityTier },
     detail: entry.detail,
     n: entry.n,
     images: entry.images.map(image => {
@@ -590,6 +592,7 @@ export async function appendHistory(input: HistoryEntryInput): Promise<HistoryEn
       prompt: input.prompt,
       size: input.size,
       quality: input.quality,
+      ...input.qualityTier === undefined ? {} : { qualityTier: input.qualityTier },
       detail: input.detail,
       n: input.n,
       images: storedImages,

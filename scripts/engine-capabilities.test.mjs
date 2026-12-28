@@ -31,6 +31,16 @@ test('SenseNova U image ids are discoverable while SenseNova chat models stay ou
   assert.equal(describeModel('seedream-5.0-pro').supportsWatermarkToggle, true)
 })
 
+test('gpt-image-2.6-sunburst exposes six upstream-native quality tiers', () => {
+  for (const model of ['gpt-image-2.6-sunburst', 'GPT-IMAGE-2.6-SUNBURST', 'packapi/gpt-image-2.6-sunburst']) {
+    assert.deepEqual(describeModel(model).nativeQualityTiers, ['auto', 'low', 'medium', 'high', 'xhigh', 'max'], model)
+    assert.deepEqual(describeModel(model).qualityTiers, ['1K', '2K', '4K'], model)
+  }
+  for (const model of ['gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-2', 'gpt-image-2.5-sunburst']) {
+    assert.deepEqual(describeModel(model).nativeQualityTiers, [], model)
+  }
+})
+
 test('watermark preferences follow the resolved model capability across hosts, modes and exact URLs', async t => {
   const calls = capture(t)
   for (const model of ['seedream-5.0-pro', 'doubao-seedream-5-0-pro-260628', 'sensenova-u1.5-lite']) {

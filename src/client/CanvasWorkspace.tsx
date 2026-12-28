@@ -22,6 +22,7 @@ import { MaskEditor } from './MaskEditor.tsx'
 import { compositeMaskedResult } from './image-ops.ts'
 import { TemplateLibrary, TemplateLibraryButton } from './TemplateLibrary.tsx'
 import { ModelPicker, resolveModelChoice, type ModelPickerValue } from './ModelPicker.tsx'
+import { normalizeQualityTier, qualityTierOptionsFor } from './generation-settings.ts'
 import type { ImageModelGroup } from './settings-scope.ts'
 import { CanvasFileBody, CanvasFileOverlay, fileKindLabel, fileKindOfAsset, fileSizeLabel } from './CanvasFilePreview.tsx'
 import { DotFieldBackground, DotGridBackground, FaultyTerminalBackground, FloatingLinesBackground, FlowBackground, GalaxyBackground, LiquidEtherBackground, ShapeGridBackground, SilkBackground, WavesBackground } from './CanvasBackgrounds.tsx'
@@ -89,6 +90,8 @@ interface CanvasWorkspaceProps {
   connectedChannelIds?: ReadonlySet<string>
   /** Adapter reference budget for one channel+model choice. */
   referenceLimitFor?: (channelId: string, model: string) => number
+  /** Resolve a channel model alias to the upstream id used for capability checks. */
+  resolveUpstream?: (channelId: string, model: string) => string
   /** Whether the chat model used by canvas light actions is configured. */
   promptReady?: boolean
   history: HistoryEntry[]
@@ -1161,7 +1164,7 @@ function ComposerSelect(props: {
 }
 
 export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element {
-  const { api, modelGroups, defaultChannelId, connected, connectedChannelIds, referenceLimitFor, promptReady = connected, history, gallery, tasks, importRequest, onImportRequestHandled, onOpenSettings } = props
+  const { api, modelGroups, defaultChannelId, connected, connectedChannelIds, referenceLimitFor, resolveUpstream, promptReady = connected, history, gallery, tasks, importRequest, onImportRequestHandled, onOpenSettings } = props
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [document, setDocument] = useState<CanvasDocument | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
@@ -1358,7 +1361,11 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
 
   const [composerSize, setComposerSize] = useState('auto')
   const [composerQuality, setComposerQuality] = useState('auto')
+  const [composerQualityTier, setComposerQualityTier] = useState('auto')
   const [composerCount, setComposerCount] = useState(1)
+  const composerUpstream = resolveUpstream?.(composerChannelId, composerModel) ?? composerModel
+  const composerQualityTiers = qualityTierOptionsFor([composerUpstream])
+  const composerActiveQualityTier = composerQualityTiers.find(tier => tier === composerQualityTier) ?? 'auto'
   const [composerBusy, setComposerBusy] = useState(false)
   const channelIsConnected = useCallback((channelId: string): boolean => {
     if (connectedChannelIds !== undefined && channelId !== '') return connectedChannelIds.has(channelId)
@@ -2641,6 +2648,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       const footprint = nodeSizeFromRatio(composerSize, IMAGE_NODE_SIZE)
       const request: GenerateRequest = {
         mode: image === undefined ? 'text' : 'edit', model, prompt: finalPrompt, size: composerSize, quality: composerQuality, n: count, detail: '',
+        ...(composerQualityTiers.length === 0 ? {} : { qualityTier: composerActiveQualityTier }),
         ...(composerChoice.channelId === '' ? {} : { channelId: composerChoice.channelId }),
         ...(image === undefined ? {} : { image, refName }),
         ...(images === undefined ? {} : { images }),
@@ -2688,7 +2696,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     } finally {
       setComposerBusy(false)
     }
-  }, [annotationPlanOf, api, canvasCenter, composerBusy, composerChannelConnected, composerChannelId, composerCount, composerModel, composerPrompt, composerQuality, composerSize, defaultChannelId, modelGroups, mutate, onOpenSettings, upstreamNodes])
+  }, [annotationPlanOf, api, canvasCenter, composerActiveQualityTier, composerBusy, composerChannelConnected, composerChannelId, composerCount, composerModel, composerPrompt, composerQuality, composerQualityTiers.length, composerSize, defaultChannelId, modelGroups, mutate, onOpenSettings, resolveUpstream, upstreamNodes])
 
   // ---------------------------------------------------------- task intake
 
@@ -2738,6 +2746,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       }
       const request: GenerateRequest = {
         mode: image === undefined ? 'text' : 'edit', model, prompt, size: metadata.size ?? 'auto', quality: metadata.quality ?? 'auto', n: 1, detail: '',
+        ...(metadata.qualityTier === undefined ? {} : { qualityTier: normalizeQualityTier(metadata.qualityTier) }),
         ...(retryChoice.channelId === '' ? {} : { channelId: retryChoice.channelId }),
         ...(image === undefined ? {} : { image, refName }),
         ...(images === undefined ? {} : { images }),
@@ -4063,6 +4072,12 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
           ]}
           onChange={setComposerQuality}
         />
+        {composerQualityTiers.length > 0 ? <ComposerSelect
+          ariaLabel={tt('params.qualityTier')}
+          value={composerActiveQualityTier}
+          options={composerQualityTiers.map(tier => ({ value: tier, label: tt(`qualityTier.${tier}`) }))}
+          onChange={setComposerQualityTier}
+        /> : null}
         <ComposerSelect
           ariaLabel={tt('canvas.count')}
           value={String(composerCount)}
@@ -4600,6 +4615,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       gallery={gallery}
       modelGroups={modelGroups}
       defaultChannelId={defaultChannelId}
+      resolveUpstream={resolveUpstream}
       canvasId={document?.id ?? ''}
       connected={connected}
       connectedChannelIds={connectedChannelIds}
@@ -4614,7 +4630,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
           id: newId('node'), type: 'image', title: tt('canvas.imageNode'),
           x: Math.round(center.x - size.width / 2), y: Math.round(center.y - size.height / 2),
           width: size.width, height: size.height,
-          metadata: { status: 'generating', prompt: task.request.prompt, model: task.request.model, ...(task.request.channelId === undefined ? {} : { channelId: task.request.channelId }), size: task.request.size, quality: task.request.quality, taskId: task.id, sourceNodeId: task.request.canvas?.sourceNodeId },
+          metadata: { status: 'generating', prompt: task.request.prompt, model: task.request.model, ...(task.request.channelId === undefined ? {} : { channelId: task.request.channelId }), size: task.request.size, quality: task.request.quality, ...(task.request.qualityTier === undefined ? {} : { qualityTier: task.request.qualityTier }), taskId: task.id, sourceNodeId: task.request.canvas?.sourceNodeId },
         }
         placeNewNode(node)
         setPickerOpen(false)
@@ -4861,6 +4877,7 @@ function ImagePicker(props: {
   gallery: HistoryEntry[]
   modelGroups: ImageModelGroup[]
   defaultChannelId?: string
+  resolveUpstream?: (channelId: string, model: string) => string
   canvasId: string
   connected: boolean
   connectedChannelIds?: ReadonlySet<string>
@@ -4869,7 +4886,7 @@ function ImagePicker(props: {
   onAssets: (assets: CanvasAssetRef[]) => void
   onTask: (task: GenerationTask) => void
 }): React.JSX.Element {
-  const { api, history, gallery, modelGroups, defaultChannelId, canvasId, connected, connectedChannelIds, onClose, onAssets } = props
+  const { api, history, gallery, modelGroups, defaultChannelId, resolveUpstream, canvasId, connected, connectedChannelIds, onClose, onAssets } = props
   const [tab, setTab] = useState<'upload' | 'history' | 'gallery' | 'generate'>(props.initialTab ?? 'upload')
   const [selected, setSelected] = useState<string[]>([])
   const [dimensions, setDimensions] = useState<Record<string, { width: number; height: number }>>({})
@@ -4886,6 +4903,10 @@ function ImagePicker(props: {
 
   const [size, setSize] = useState('auto')
   const [quality, setQuality] = useState('auto')
+  const [qualityTier, setQualityTier] = useState('auto')
+  const upstream = resolveUpstream?.(channelId, model) ?? model
+  const qualityTierOptions = qualityTierOptionsFor([upstream])
+  const activeQualityTier = qualityTierOptions.find(tier => tier === qualityTier) ?? 'auto'
   const [busy, setBusy] = useState(false)
   const toggle = (key: string): void => setSelected(previous => previous.includes(key) ? previous.filter(item => item !== key) : [...previous, key])
   const items = (tab === 'history' ? history : gallery).flatMap(entry => entry.images.map((image, index) => ({ key: `${entry.id}:${index}`, entry, image, index })))
@@ -4915,7 +4936,7 @@ function ImagePicker(props: {
     setBusy(true)
     try {
       const choice = resolveModelChoice(modelGroups, { channelId, model }, defaultChannelId)
-      const task = await api.taskSubmit({ mode: 'text', model: choice.model, prompt: prompt.trim(), size, quality, n: 1, detail: '', ...(choice.channelId === '' ? {} : { channelId: choice.channelId }), canvas: { canvasId } })
+      const task = await api.taskSubmit({ mode: 'text', model: choice.model, prompt: prompt.trim(), size, quality, n: 1, detail: '', ...(qualityTierOptions.length === 0 ? {} : { qualityTier: activeQualityTier }), ...(choice.channelId === '' ? {} : { channelId: choice.channelId }), canvas: { canvasId } })
       props.onTask(task)
     } finally { setBusy(false) }
   }
@@ -4925,7 +4946,7 @@ function ImagePicker(props: {
     <div className={css.pickerBody}>
       {tab === 'upload' ? <label className={css.uploadBox} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const files = [...(event.dataTransfer.files ?? [])].filter(file => file.type.startsWith('image/')); if (files.length === 0) return; uploadFiles(files) }}><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={busy} onChange={event => { const files = [...(event.target.files ?? [])]; if (files.length > 0) uploadFiles(files) }} /><span className={css.uploadIcon}><ToolbarIcon name="image" /></span><strong>{tt('canvas.dropHint')}</strong><small>{tt('canvas.dropSub')}</small></label> : null}
       {(tab === 'history' || tab === 'gallery') ? <><div className={css.pickerGrid}>{items.map(item => <button key={item.key} type="button" role="option" aria-selected={selected.includes(item.key)} className={css.pickerCard} data-selected={selected.includes(item.key) ? '' : undefined} onClick={() => toggle(item.key)}><img draggable={false} src={item.image.url} alt={item.entry.prompt} onLoad={event => { const image = event.currentTarget; setDimensions(previous => ({ ...previous, [item.key]: { width: image.naturalWidth || 1, height: image.naturalHeight || 1 } })) }} /><span className={css.pickerCardPrompt}>{item.entry.prompt || tt('canvas.untitledWork')}</span><small>{item.entry.model} · {item.index + 1}/{item.entry.images.length}</small></button>)}</div><footer className={css.pickerFooter}><span>{tt('canvas.picked', { count: selected.length })}</span><button type="button" disabled={busy || selected.length === 0} onClick={() => { void addSelected() }}>{tt('canvas.addToCanvas')}</button></footer></> : null}
-      {tab === 'generate' ? <div className={css.generateForm}><textarea value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={tt('canvas.composerPlaceholder')} /><ModelPicker groups={modelGroups} value={{ channelId, model }} channelLabel={tt('model.channel')} modelLabel={tt('model.label')} channelPlaceholder={tt('model.channelPlaceholder')} emptyLabel={tt('canvas.modelPlaceholder')} ariaLabel={tt('canvas.model')} onChange={choice => { setChannelId(choice.channelId); setModel(choice.model) }} /><div className={css.inspectorRow}><ComposerSelect value={size} options={[{ value: 'auto', label: tt('canvas.sizeAuto') }, { value: '1:1', label: '1:1' }, { value: '3:4', label: '3:4' }, { value: '16:9', label: '16:9' }, { value: '9:16', label: '9:16' }]} ariaLabel={tt('canvas.size')} onChange={setSize} /><ComposerSelect value={quality} options={[{ value: 'auto', label: tt('canvas.qualityAuto') }, { value: '1k', label: '1K' }, { value: '2k', label: '2K' }, { value: '4k', label: '4K' }]} ariaLabel={tt('canvas.quality')} onChange={setQuality} /></div><button type="button" disabled={!(connectedChannelIds?.has(channelId) ?? connected) || busy || prompt.trim() === ''} onClick={() => { void generate() }}><ToolbarIcon name="sparkle" />{tt('canvas.generateAndAdd')}</button>{!(connectedChannelIds?.has(channelId) ?? connected) ? <small>{tt('canvas.needApi')}</small> : null}</div> : null}
+      {tab === 'generate' ? <div className={css.generateForm}><textarea value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={tt('canvas.composerPlaceholder')} /><ModelPicker groups={modelGroups} value={{ channelId, model }} channelLabel={tt('model.channel')} modelLabel={tt('model.label')} channelPlaceholder={tt('model.channelPlaceholder')} emptyLabel={tt('canvas.modelPlaceholder')} ariaLabel={tt('canvas.model')} onChange={choice => { setChannelId(choice.channelId); setModel(choice.model) }} /><div className={css.inspectorRow}><ComposerSelect value={size} options={[{ value: 'auto', label: tt('canvas.sizeAuto') }, { value: '1:1', label: '1:1' }, { value: '3:4', label: '3:4' }, { value: '16:9', label: '16:9' }, { value: '9:16', label: '9:16' }]} ariaLabel={tt('canvas.size')} onChange={setSize} /><ComposerSelect value={quality} options={[{ value: 'auto', label: tt('canvas.qualityAuto') }, { value: '1k', label: '1K' }, { value: '2k', label: '2K' }, { value: '4k', label: '4K' }]} ariaLabel={tt('canvas.quality')} onChange={setQuality} />{qualityTierOptions.length > 0 ? <ComposerSelect value={activeQualityTier} options={qualityTierOptions.map(tier => ({ value: tier, label: tt(`qualityTier.${tier}`) }))} ariaLabel={tt('params.qualityTier')} onChange={setQualityTier} /> : null}</div><button type="button" disabled={!(connectedChannelIds?.has(channelId) ?? connected) || busy || prompt.trim() === ''} onClick={() => { void generate() }}><ToolbarIcon name="sparkle" />{tt('canvas.generateAndAdd')}</button>{!(connectedChannelIds?.has(channelId) ?? connected) ? <small>{tt('canvas.needApi')}</small> : null}</div> : null}
     </div>
   </section></div>
 }

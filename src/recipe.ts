@@ -5,6 +5,7 @@
  */
 
 import { normalizeCount, normalizeDetail, normalizeQuality, normalizeSize } from './client/generation-settings.ts'
+import { normalizeNativeQualityTier } from './model-catalog.ts'
 import type { GenerateMode, ImageRecipe, ImageRecipeFile, ImageRecipeInput, RecipeReference } from './protocol.ts'
 
 export const RECIPE_SCHEMA = 'dsh-imagegen-recipe' as const
@@ -92,6 +93,9 @@ export function normalizeRecipe(value: unknown): ImageRecipeInput {
   if (totalBytes > RECIPE_REFERENCE_TOTAL_BYTES) {
     throw new RecipeValidationError('recipe-reference-total-too-large', `recipe references exceed ${RECIPE_REFERENCE_TOTAL_BYTES} bytes in total`)
   }
+  const qualityTier = typeof row.qualityTier === 'string' && row.qualityTier.trim() !== ''
+    ? normalizeNativeQualityTier(row.qualityTier)
+    : undefined
   return {
     ...(typeof row.id === 'string' && row.id.trim() !== '' ? { id: row.id.trim() } : {}),
     version: RECIPE_VERSION,
@@ -102,6 +106,7 @@ export function normalizeRecipe(value: unknown): ImageRecipeInput {
     channelId,
     size: normalizeSize(typeof row.size === 'string' ? row.size : ''),
     quality: normalizeQuality(typeof row.quality === 'string' ? row.quality : ''),
+    ...(qualityTier === undefined ? {} : { qualityTier }),
     n: normalizeCount(row.n),
     detail: normalizeDetail(typeof row.detail === 'string' ? row.detail : ''),
     references,
@@ -120,6 +125,7 @@ export function toRecipeFile(recipe: ImageRecipe): ImageRecipeFile {
     channelId: recipe.channelId,
     size: recipe.size,
     quality: recipe.quality,
+    ...(recipe.qualityTier === undefined ? {} : { qualityTier: recipe.qualityTier }),
     n: recipe.n,
     detail: recipe.detail,
     references: recipe.references,
