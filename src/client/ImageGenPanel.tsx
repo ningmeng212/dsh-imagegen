@@ -24,6 +24,9 @@ import { MaskEditor } from './MaskEditor.tsx'
 import { redactImageWithMask, redactedImage } from './image-redaction.ts'
 import { OutpaintDialog } from './OutpaintDialog.tsx'
 import { createOutpaintAssets, type OutpaintRatio } from './outpaint.ts'
+import { RepairDialog } from './RepairDialog.tsx'
+import type { RepairPreset } from './repair.ts'
+import { removeBackgroundFromSrc } from './background-removal.ts'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
@@ -1014,7 +1017,10 @@ export function ImageGenPanel(props: {
   const [outpaintTarget, setOutpaintTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
   const [outpaintBusy, setOutpaintBusy] = useState(false)
   const [outpaintError, setOutpaintError] = useState('')
+  const [repairTarget, setRepairTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
+  const [backgroundBusy, setBackgroundBusy] = useState(false)
   const pendingEditMaskRef = useRef<{ dataUrl: string; mask: string } | null>(null)
+  const pendingMaskOpenRef = useRef(false)
   const [exportImage, setExportImage] = useState<GeneratedImage | null>(null)
   const [rerunBusy, setRerunBusy] = useState(false)
   const [batchExportBusy, setBatchExportBusy] = useState(false)
@@ -1087,6 +1093,8 @@ export function ImageGenPanel(props: {
           { id: 'copy', label: tt('image.copy'), onSelect: () => { void copyImage(image) } },
           { id: 'redact', label: tt('redact.menu'), onSelect: () => { setRedactTarget(image) } },
           { id: 'outpaint', label: tt('outpaint.menu'), onSelect: () => { setImageMenu(null); setOutpaintError(''); setOutpaintTarget({ image, source: request }) } },
+          { id: 'repair', label: tt('repair.menu'), onSelect: () => { setImageMenu(null); setRepairTarget({ image, source: request }) } },
+          { id: 'remove-background', label: backgroundBusy ? tt('removal.busy') : tt('removal.menu'), disabled: backgroundBusy, onSelect: () => { void removeImageBackground(image) } },
           ...(privacyMode ? [] : [{ id: 'share', label: tt('share.image'), onSelect: () => { setShareImage(image) } }]),
           ...(galleryViewingId === null ? [
             { id: 'gallery', label: tt('gallery.add'), onSelect: () => { void addToGallery(image, request) } },
@@ -1147,6 +1155,52 @@ export function ImageGenPanel(props: {
       setOutpaintBusy(false)
     }
   }
+  const applyRepair = (preset: RepairPreset): void => {
+    const target = repairTarget
+    if (target === null) return
+    try {
+      const alreadyReferenced = editSource === srcOf(target.image)
+      pendingMaskOpenRef.current = preset.mask && !alreadyReferenced
+      continueEditing(target.image, target.source)
+      if (alreadyReferenced) {
+        setEditMask(undefined)
+        setMaskEditorOpen(preset.mask)
+      }
+      setPrompt(tt(preset.promptKey))
+      setError(null)
+      setRepairTarget(null)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
+  }
+  const removeImageBackground = async (image: GeneratedImage): Promise<void> => {
+    if (backgroundBusy) return
+    setBackgroundBusy(true)
+    try {
+      const asset = await removeBackgroundFromSrc(srcOf(image))
+      if (asset === undefined) {
+        setError(tt('removal.none'))
+        return
+      }
+      const comma = asset.image.indexOf(',')
+      const resultImage: GeneratedImage = {
+        ...image,
+        historyId: undefined,
+        historyImageIndex: undefined,
+        b64: comma >= 0 ? asset.image.slice(comma + 1) : asset.image,
+        mime: 'image/png',
+        revisedPrompt: undefined,
+        cached: undefined,
+        cachedFrom: undefined,
+      }
+      setError(null)
+      openPreview([resultImage], 0, tt('removal.prompt'))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBackgroundBusy(false)
+    }
+  }
   const [galleryConversationAddingId, setGalleryConversationAddingId] = useState<string | null>(null)
   const [historyConversationAddingId, setHistoryConversationAddingId] = useState<string | null>(null)
   const [conversationMessage, setConversationMessage] = useState<string | null>(null)
@@ -1181,12 +1235,15 @@ export function ImageGenPanel(props: {
     const pending = pendingEditMaskRef.current
     if (pending !== null && pending.dataUrl === editSource) {
       pendingEditMaskRef.current = null
+      pendingMaskOpenRef.current = false
       setEditMask(pending.mask)
       setMaskEditorOpen(false)
       return
     }
+    const shouldOpenMask = pendingMaskOpenRef.current
+    pendingMaskOpenRef.current = false
     setEditMask(undefined)
-    setMaskEditorOpen(false)
+    setMaskEditorOpen(shouldOpenMask)
   }, [editSource])
   // Submission is brief; actual generation stays visible until the host
   // queue reports that every queued/running task has finished.
@@ -5359,6 +5416,7 @@ export function ImageGenPanel(props: {
             onGalleryFolder={(image, source) => { setGalleryFolderDialog({ action: 'save', image, source }) }}
             onGallery={(image, request) => { void addToGallery(image, request) }} onConversation={image => { void addImageToConversation(image, 0) }}
             onEdit={(image, request) => continueEditing(image, request)} onReverse={image => openReversePrompt(image)}
+            onRepair={(image, request) => { setRepairTarget({ image, source: request }) }} onRemoveBackground={image => { void removeImageBackground(image) }}
             toolbarAction={<><StudioActionButton icon={<BookMarked />} data-recipe-trigger="" aria-label={tt('recipes.open')} aria-haspopup="dialog" aria-expanded={recipeOpen} onClick={() => { setRecipeOpen(true) }}>{tt('recipes.shortLabel')}</StudioActionButton><TemplateLibraryButton placement="toolbar" expanded={libraryOpen} onClick={() => { setLibraryOpen(true) }} /></>} /></div> : null}
           {historyLoading && isGeneration ? <div className={css.canvasState} data-history-loading="" role="status">{tt('canvas.loading')}</div> : null}
           {!liveBoardCurrent && !historyLoading && generating && comparison === null && isGeneration ? (
@@ -5479,6 +5537,8 @@ export function ImageGenPanel(props: {
       {outpaintTarget !== null ? <OutpaintDialog src={srcOf(outpaintTarget.image)} busy={outpaintBusy} error={outpaintError}
         onClose={() => { if (!outpaintBusy) { setOutpaintTarget(null); setOutpaintError('') } }}
         onApply={ratio => { void applyOutpaint(ratio) }} /> : null}
+      {repairTarget !== null ? <RepairDialog src={srcOf(repairTarget.image)} onClose={() => { setRepairTarget(null) }}
+        onApply={preset => { applyRepair(preset) }} /> : null}
       {libraryOpen ? (
         <TemplateLibrary
           api={api}

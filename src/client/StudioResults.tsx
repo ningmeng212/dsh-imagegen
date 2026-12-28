@@ -54,6 +54,8 @@ export function StudioResults(props: {
   onConversation: (image: GeneratedImage) => void
   onEdit?: (image: GeneratedImage, request?: GenerateRequest) => void
   onReverse: (image: GeneratedImage) => void
+  onRepair?: (image: GeneratedImage, request?: GenerateRequest) => void
+  onRemoveBackground?: (image: GeneratedImage) => void
   /** Extra toolbar control (the template library) rendered beside "add model". */
   toolbarAction?: React.ReactNode
 }): React.JSX.Element {
@@ -225,11 +227,15 @@ function menuGroups(props: {
   onConversation: (image: GeneratedImage) => void
   onEdit?: (image: GeneratedImage, request?: GenerateRequest) => void
   onReverse: (image: GeneratedImage) => void
+  onRepair?: (image: GeneratedImage, request?: GenerateRequest) => void
+  onRemoveBackground?: (image: GeneratedImage) => void
 }, slot: StudioSlot, image: GeneratedImage, request: GenerateRequest | undefined, preview: { images: GeneratedImage[]; index: number }): ImageMenuGroup[] {
   return [
     [
       { id: 'preview', label: tt('result.viewLarge'), onSelect: () => props.onPreview(preview.images, preview.index) },
       ...props.onEdit === undefined ? [] : [{ id: 'edit', label: tt('iteration.edit'), disabled: props.busy, onSelect: () => props.onEdit?.(image, request) }],
+      ...props.onRepair === undefined ? [] : [{ id: 'repair', label: tt('repair.menu'), disabled: props.busy, onSelect: () => props.onRepair?.(image, request) }],
+      ...props.onRemoveBackground === undefined ? [] : [{ id: 'remove-background', label: tt('removal.menu'), onSelect: () => props.onRemoveBackground?.(image) }],
       { id: 'retry', label: tt('studio.regenerate'), disabled: props.busy, onSelect: () => props.onRetry(slot) },
     ],
     [
