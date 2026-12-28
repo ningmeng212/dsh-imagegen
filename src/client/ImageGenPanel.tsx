@@ -28,6 +28,7 @@ import { RepairDialog } from './RepairDialog.tsx'
 import type { RepairPreset } from './repair.ts'
 import { removeBackgroundFromSrc } from './background-removal.ts'
 import { ComplianceDialog } from './ComplianceDialog.tsx'
+import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
@@ -1019,6 +1020,7 @@ export function ImageGenPanel(props: {
   const [outpaintBusy, setOutpaintBusy] = useState(false)
   const [outpaintError, setOutpaintError] = useState('')
   const [repairTarget, setRepairTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
+  const [watermarkTarget, setWatermarkTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
   const [backgroundBusy, setBackgroundBusy] = useState(false)
   const pendingEditMaskRef = useRef<{ dataUrl: string; mask: string } | null>(null)
   const pendingMaskOpenRef = useRef(false)
@@ -1095,6 +1097,7 @@ export function ImageGenPanel(props: {
           { id: 'redact', label: tt('redact.menu'), onSelect: () => { setRedactTarget(image) } },
           { id: 'outpaint', label: tt('outpaint.menu'), onSelect: () => { setImageMenu(null); setOutpaintError(''); setOutpaintTarget({ image, source: request }) } },
           { id: 'repair', label: tt('repair.menu'), onSelect: () => { setImageMenu(null); setRepairTarget({ image, source: request }) } },
+          { id: 'watermark', label: tt('watermark.menu'), onSelect: () => { setImageMenu(null); setWatermarkTarget({ image, source: request }) } },
           { id: 'remove-background', label: backgroundBusy ? tt('removal.busy') : tt('removal.menu'), disabled: backgroundBusy, onSelect: () => { void removeImageBackground(image) } },
           ...(privacyMode ? [] : [{ id: 'share', label: tt('share.image'), onSelect: () => { setShareImage(image) } }]),
           ...(galleryViewingId === null ? [
@@ -5547,6 +5550,9 @@ export function ImageGenPanel(props: {
         onApply={ratio => { void applyOutpaint(ratio) }} /> : null}
       {repairTarget !== null ? <RepairDialog src={srcOf(repairTarget.image)} onClose={() => { setRepairTarget(null) }}
         onApply={preset => { applyRepair(preset) }} /> : null}
+      {watermarkTarget !== null ? <BrandWatermarkDialog src={srcOf(watermarkTarget.image)}
+        onClose={() => { setWatermarkTarget(null) }}
+        onApply={image => { openPreview([image], 0, watermarkTarget.source?.prompt) }} /> : null}
       {libraryOpen ? (
         <TemplateLibrary
           api={api}
