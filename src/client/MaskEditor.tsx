@@ -6,7 +6,14 @@ import css from './mask-editor.module.css'
 type Stroke = { erase: boolean; width: number; points: { x: number; y: number }[] }
 
 /** A full-resolution PNG alpha mask. Transparent pixels are the editable area. */
-export function MaskEditor({ src, onApply, onClose }: { src: string; onApply: (mask: string) => void; onClose: () => void }): React.JSX.Element {
+export function MaskEditor({ src, onApply, onClose, title = tt('mask.title'), hint = tt('mask.hint'), applyLabel = tt('mask.apply') }: {
+  src: string
+  onApply: (mask: string) => void
+  onClose: () => void
+  title?: string
+  hint?: string
+  applyLabel?: string
+}): React.JSX.Element {
   const [strokes, setStrokes] = useState<Stroke[]>([])
   const [brush, setBrush] = useState(5)
   const [erase, setErase] = useState(false)
@@ -49,7 +56,7 @@ export function MaskEditor({ src, onApply, onClose }: { src: string; onApply: (m
     onApply(mask.toDataURL('image/png'))
   }
   return createPortal(<div className={css.overlay} onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className={css.dialog} ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={tt('mask.title')} data-mask-editor="" onKeyDown={event => {
+    <div className={css.dialog} ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} data-mask-editor="" onKeyDown={event => {
       if (event.key === 'Escape') onClose()
       if (event.key === 'Tab') {
         const controls = dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input')
@@ -58,8 +65,8 @@ export function MaskEditor({ src, onApply, onClose }: { src: string; onApply: (m
         else if (!event.shiftKey && document.activeElement === controls[controls.length - 1]) { event.preventDefault(); controls[0]?.focus() }
       }
     }}>
-      <header><strong>{tt('mask.title')}</strong><button type="button" aria-label={tt('preview.close')} onClick={onClose}>×</button></header>
-      <p>{tt('mask.hint')}</p>
+      <header><strong>{title}</strong><button type="button" aria-label={tt('preview.close')} onClick={onClose}>×</button></header>
+      <p>{hint}</p>
       <div className={css.tools}>
         <button type="button" aria-pressed={!erase} onClick={() => setErase(false)}>{tt('mask.brush')}</button>
         <button type="button" aria-pressed={erase} onClick={() => setErase(true)}>{tt('mask.eraser')}</button>
@@ -81,7 +88,7 @@ export function MaskEditor({ src, onApply, onClose }: { src: string; onApply: (m
         }} onPointerUp={() => { drawing.current = null }} onPointerCancel={() => { drawing.current = null }} />
       </div></div>
       {error && <p role="alert">{error}</p>}
-      <footer><small>{size.width > 1 ? `${size.width} × ${size.height}` : ''}</small><button type="button" onClick={onClose}>{tt('mask.cancel')}</button><button type="button" disabled={size.width < 2 || strokes.length === 0} onClick={apply}>{tt('mask.apply')}</button></footer>
+      <footer><small>{size.width > 1 ? `${size.width} × ${size.height}` : ''}</small><button type="button" onClick={onClose}>{tt('mask.cancel')}</button><button type="button" disabled={size.width < 2 || strokes.length === 0} onClick={apply}>{applyLabel}</button></footer>
     </div>
   </div>, document.body)
 }
