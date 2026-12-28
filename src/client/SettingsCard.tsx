@@ -30,6 +30,7 @@ import { OPEN_IMAGE_GEN_CONFIG_EVENT, takeImageGenConfigSection } from './config
 import { Select, type SelectOption } from './Select.tsx'
 import { StorageUsagePanel } from './StorageUsagePanel.tsx'
 import { LegacyImportPanel } from './LegacyImportPanel.tsx'
+import { BrandKitPanel } from './BrandKitPanel.tsx'
 import { dockCommitBar } from './commit-bar.ts'
 import css from './settings-card.module.css'
 
@@ -1540,6 +1541,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
       />
       <StorageUsagePanel api={storageUsageApi} />
       <LegacyImportPanel api={storageUsageApi} />
+      <BrandKitPanel />
       </SettingsGroup>
       <div className={css.footer} ref={commitBarRef}>
         <span className={css.footerStatus} data-state={state.dirty ? 'dirty' : 'saved'} role="status">
