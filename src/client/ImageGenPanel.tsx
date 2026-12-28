@@ -16,6 +16,8 @@ import { pickImageMetadata } from '../image-metadata.ts'
 import { refNameForIndex, sanitizeRefName } from '../ref-name.ts'
 import { StudioResults, ImageResultMeta } from './StudioResults.tsx'
 import { ImageActionMenu, type ImageMenuAction, type ImageMenuGroup } from './ImageActionMenu.tsx'
+import { CommandPalette } from './CommandPalette.tsx'
+import type { CommandPaletteItem } from './command-palette.ts'
 import { readHistorySelection, writeHistorySelection } from './history-selection.ts'
 import { newStudioRun, orderedStudioChoices, readStudioRuns, replaceStudioSlot, slotsForTask, studioRetryRequest, studioTaskIds, writeStudioRuns, type StudioRun, type StudioRuns, type StudioSlot } from './studio-state.ts'
 import { MaskEditor } from './MaskEditor.tsx'
@@ -1045,6 +1047,17 @@ export function ImageGenPanel(props: {
     window.addEventListener('keydown', onKey, true)
     return () => { window.removeEventListener('keydown', onKey, true) }
   }, [active])
+  useEffect(() => {
+    if (!active) return
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen(value => !value)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active])
   /**
    * Right-click menu for every generated image in the panel.
    *
@@ -1267,6 +1280,7 @@ export function ImageGenPanel(props: {
   const updateAreaRef = useRef<HTMLSpanElement>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [recipeOpen, setRecipeOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
   useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
@@ -3589,6 +3603,24 @@ export function ImageGenPanel(props: {
   editReferenceLimitRef.current = editLimit
   const referencePolicyWarning = tab === 'edit' && editReferences.images.length > editLimit ? tt('edit.modelLimit', { count: editLimit }) : null
   const generateDisabled = submitting || !(smartRoute ? smartReady : modeModels.length > 0) || promptOverLimit || (tab === 'edit' && (editReferences.reading || referencePolicyWarning !== null))
+  const commandPaletteItems: CommandPaletteItem[] = [
+    { id: 'tab-text', group: tt('commandPalette.group.navigate'), label: tt('mode.text'), keywords: 'text generate image', run: () => { openTab('text') } },
+    { id: 'tab-edit', group: tt('commandPalette.group.navigate'), label: tt('mode.edit'), keywords: 'edit image img2img', run: () => { openTab('edit') } },
+    { id: 'tab-gallery', group: tt('commandPalette.group.navigate'), label: tt('gallery.title'), keywords: 'gallery assets', run: () => { openTab('gallery') } },
+    { id: 'workspace-canvas', group: tt('commandPalette.group.navigate'), label: tt('workspace.canvas'), keywords: 'canvas infinite', run: () => { setWorkspace('canvas') } },
+    { id: 'workspace-ecommerce', group: tt('commandPalette.group.navigate'), label: tt('ecommerce.title'), keywords: 'ecommerce product set', run: () => { setWorkspace('ecommerce') } },
+    { id: 'open-templates', group: tt('commandPalette.group.open'), label: tt('templates.title'), keywords: 'template prompt library', run: () => { setLibraryOpen(true) } },
+    { id: 'open-recipes', group: tt('commandPalette.group.open'), label: tt('recipes.open'), keywords: 'recipe preset', run: () => { setRecipeOpen(true) } },
+    { id: 'open-stats', group: tt('commandPalette.group.open'), label: tt('stats.title'), keywords: 'stats leaderboard statistics', disabled: !historyReady, run: () => { setStatsOpen(true) } },
+    { id: 'open-usage', group: tt('commandPalette.group.open'), label: tt('usage.title'), keywords: 'cost usage billing', run: () => { setCostOpen(true) } },
+    { id: 'open-trash', group: tt('commandPalette.group.open'), label: tt('trash.open'), keywords: 'trash deleted restore', run: () => { setTrashOpen(true) } },
+    { id: 'open-queue', group: tt('commandPalette.group.open'), label: tt('tasks.queueOpen'), keywords: 'queue tasks', run: () => { setQueueDialogOpen(true) } },
+    { id: 'open-matrix', group: tt('commandPalette.group.open'), label: tt('matrix.open'), keywords: 'matrix variables batch', run: () => { setMatrixOpen(true) } },
+    { id: 'open-diagnostics', group: tt('commandPalette.group.open'), label: tt('diagnostics.open'), keywords: 'diagnostics logs', run: () => { setDiagnosticsOpen(true) } },
+    { id: 'toggle-privacy', group: tt('commandPalette.group.toggle'), label: `${tt('commandPalette.privacy')} · ${tt(privacyMode ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'privacy hide show', run: () => { setPrivacyMode(value => !value) } },
+    { id: 'toggle-smart-route', group: tt('commandPalette.group.toggle'), label: `${tt('smartRoute.toggle')} · ${tt(smartRoute ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'smart route auto model', run: toggleSmartRoute },
+    { id: 'toggle-quality-tier', group: tt('commandPalette.group.toggle'), label: `${tt('params.qualityTier')} · ${tt(qualityTierEnabled ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'quality tier level', disabled: activeQualityTiers.length === 0, run: () => { setQualityTierEnabled(value => !value) } },
+  ]
   const ecommerceSlots = ecommerce.slots.filter(slot => slot.enabled && slot.count > 0)
   const ecommerceTotal = ecommerceSlots.reduce((total, slot) => total + slot.count, 0)
   const ecommerceGenerateDisabled = submitting || ecommerceGenerating || ecommerceSlots.length === 0 || ecommerce.productName.trim() === '' || (ecommerce.language === 'custom' && effectiveEcommerceLanguage(ecommerce) === '') || (smartRoute && !smartReady)
@@ -5688,6 +5720,14 @@ export function ImageGenPanel(props: {
         />
       ) : null}
       <DiagnosticsPanel api={api} open={diagnosticsOpen} onClose={() => { setDiagnosticsOpen(false) }} />
+      {active ? <CommandPalette
+        open={paletteOpen}
+        items={commandPaletteItems}
+        onClose={() => { setPaletteOpen(false) }}
+        placeholder={tt('commandPalette.placeholder')}
+        emptyText={tt('commandPalette.empty')}
+        footer={tt('commandPalette.footer')}
+      /> : null}
     </div>
   )
 }

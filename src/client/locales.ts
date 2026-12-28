@@ -4,6 +4,13 @@
 
 export const zh = {
   'iteration.edit': '继续编辑',
+  'commandPalette.placeholder': '搜索命令…',
+  'commandPalette.empty': '没有匹配的命令',
+  'commandPalette.footer': '↑↓ 选择 · Enter 执行 · Esc 关闭',
+  'commandPalette.privacy': '隐私模式',
+  'commandPalette.group.navigate': '页面',
+  'commandPalette.group.open': '打开',
+  'commandPalette.group.toggle': '开关',
   'iteration.version': '第 {version} 版',
   'iteration.missing': '此记录未保存参考图，请选择上一版继续编辑或重新上传参考图。',
   "studio.results": "生成结果",
@@ -1636,6 +1643,13 @@ export const zh = {
 
 export const en: Record<keyof typeof zh, string> = {
   'iteration.edit': 'Continue editing',
+  'commandPalette.placeholder': 'Search commands…',
+  'commandPalette.empty': 'No matching commands',
+  'commandPalette.footer': '↑↓ select · Enter run · Esc close',
+  'commandPalette.privacy': 'Privacy mode',
+  'commandPalette.group.navigate': 'Navigate',
+  'commandPalette.group.open': 'Open',
+  'commandPalette.group.toggle': 'Toggle',
   'iteration.version': 'Version {version}',
   'iteration.missing': 'References are unavailable. Continue from a previous version or upload them again.',
   "studio.results": "Generation results",
@@ -3258,6 +3272,13 @@ export type ImageGenKey = keyof typeof zh
 /** Russian mirror of every key (полный словарь интерфейса). */
 export const ru: Record<keyof typeof zh, string> = {
   'iteration.edit': 'Продолжить редактирование',
+  'commandPalette.placeholder': 'Поиск команд…',
+  'commandPalette.empty': 'Нет подходящих команд',
+  'commandPalette.footer': '↑↓ выбрать · Enter выполнить · Esc закрыть',
+  'commandPalette.privacy': 'Приватный режим',
+  'commandPalette.group.navigate': 'Переход',
+  'commandPalette.group.open': 'Открыть',
+  'commandPalette.group.toggle': 'Переключатель',
   'iteration.version': 'Версия {version}',
   'iteration.missing': 'Референсы недоступны. Выберите предыдущую версию или загрузите их снова.',
   "studio.results": "Результаты генерации",
