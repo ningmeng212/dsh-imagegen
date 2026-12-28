@@ -1,0 +1,76 @@
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  box-shadow: 0 20px 64px rgb(0 0 0 / 24%);
+  font: 13px var(--dsw-font-family, system-ui);
+}
+.dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.form { display: grid; gap: 12px; padding: 22px; }
+.form h2 { margin: 0; font-size: 17px; }
+.hint, .empty, .summary, .disclaimer, .finding p { margin: 0; line-height: 1.5; }
+.hint, .empty, .disclaimer, .finding p { color: var(--dsw-alias-label-secondary, #5f6070); }
+.label { display: grid; gap: 6px; font-weight: 550; }
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 104px;
+  padding: 9px 10px;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.passed {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-success-border, #9ed4b1);
+  border-radius: 9px;
+  background: var(--dsw-alias-success-bg, rgb(40 140 80 / 8%));
+  color: var(--dsw-alias-success-primary, #1f7a45);
+  line-height: 1.5;
+}
+.findings {
+  display: grid;
+  gap: 8px;
+  max-height: min(32dvh, 280px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.finding {
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+}
+.findingHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.findingHead code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-2, #f0f1f5);
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.disclaimer { font-size: 12px; }
+.form footer { display: flex; justify-content: flex-end; }
+.form footer button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--dsw-alias-brand-primary, #3859bf);
+  color: var(--dsw-alias-label-inverse, #fff);
+  cursor: pointer;
+  font: inherit;
+}
+.form footer button:hover { filter: brightness(.93); }
