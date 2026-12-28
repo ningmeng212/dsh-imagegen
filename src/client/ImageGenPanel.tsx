@@ -4562,6 +4562,23 @@ export function ImageGenPanel(props: {
                     onChange={choice => { setModelChannelId(choice.channelId); setModel(choice.model) }}
                   />
                   <div className={css.optionRow}>{activeQualities.map(option => <Pill key={option} active={activeQuality === option} onClick={() => { setQuality(option) }} className={css.optionPill}>{tt(`quality.${option}` as const)}</Pill>)}</div>
+                  {activeQualityTiers.length > 0 ? (
+                    <div className={css.paramGroup}>
+                      <span className={css.paramLabel} title={tt('qualityTier.hint')}>{tt('params.qualityTier')}</span>
+                      <div className={css.optionRow}>
+                        {activeQualityTiers.map(option => (
+                          <Pill
+                            key={option}
+                            active={activeQualityTier === option}
+                            onClick={() => { setQualityTier(option) }}
+                            className={css.optionPill}
+                          >
+                            {tt(`qualityTier.${option}` as const)}
+                          </Pill>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 <input
                   ref={ecommerceFileInput}
@@ -4678,24 +4695,6 @@ export function ImageGenPanel(props: {
                   ))}
                 </div>
               </div>
-              {activeQualityTiers.length > 0 ? (
-                <div className={css.paramGroup}>
-                  <span className={css.paramLabel}>{tt('params.qualityTier')}</span>
-                  <div className={css.optionRow}>
-                    {activeQualityTiers.map(option => (
-                      <Pill
-                        key={option}
-                        active={activeQualityTier === option}
-                        onClick={() => { setQualityTier(option) }}
-                        className={css.optionPill}
-                      >
-                        {tt(`qualityTier.${option}` as const)}
-                      </Pill>
-                    ))}
-                  </div>
-                  <span className={css.paramHint}>{tt('qualityTier.hint')}</span>
-                </div>
-              ) : null}
               <div className={css.paramGroup}>
                 <span className={css.paramLabel}>{tt('params.count')}</span>
                 <div className={css.optionRow}>
@@ -4771,6 +4770,23 @@ export function ImageGenPanel(props: {
                 onChange={choice => { setModelChannelId(choice.channelId); setModel(choice.model) }}
               />
             </label> : null}
+            {isGeneration && activeQualityTiers.length > 0 ? (
+              <div className={css.footerTier}>
+                <span className={css.paramLabel} title={tt('qualityTier.hint')}>{tt('params.qualityTier')}</span>
+                <div className={css.optionRow}>
+                  {activeQualityTiers.map(option => (
+                    <Pill
+                      key={option}
+                      active={activeQualityTier === option}
+                      onClick={() => { setQualityTier(option) }}
+                      className={css.optionPill}
+                    >
+                      {tt(`qualityTier.${option}` as const)}
+                    </Pill>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             {isGeneration ? <div className={css.compareControl}>
               <button
                 type="button"
