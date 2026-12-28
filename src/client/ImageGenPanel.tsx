@@ -19,6 +19,7 @@ import { ImageActionMenu, type ImageMenuAction, type ImageMenuGroup } from './Im
 import { readHistorySelection, writeHistorySelection } from './history-selection.ts'
 import { newStudioRun, orderedStudioChoices, readStudioRuns, replaceStudioSlot, slotsForTask, studioRetryRequest, studioTaskIds, writeStudioRuns, type StudioRun, type StudioRuns, type StudioSlot } from './studio-state.ts'
 import { MaskEditor } from './MaskEditor.tsx'
+import { redactImageWithMask, redactedImage } from './image-redaction.ts'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
@@ -1004,10 +1005,11 @@ export function ImageGenPanel(props: {
   const setImages = (next: GeneratedImage[]): void => { setImagesForMode(generationMode, next) }
   const [privacyMode, setPrivacyMode] = useState(false)
   const [imageMenu, setImageMenu] = useState<{ x: number; y: number; groups: ImageMenuGroup[] } | null>(null)
+  const [redactTarget, setRedactTarget] = useState<GeneratedImage | null>(null)
   const [exportImage, setExportImage] = useState<GeneratedImage | null>(null)
   const [rerunBusy, setRerunBusy] = useState(false)
   const [batchExportBusy, setBatchExportBusy] = useState(false)
-  const [copyNotice, setCopyNotice] = useState<'copied' | 'failed' | null>(null)
+  const [copyNotice, setCopyNotice] = useState<'copied' | 'failed' | 'redacted' | 'redact-failed' | null>(null)
   const copyNoticeTimer = useRef<number>()
   useEffect(() => () => { if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current) }, [])
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null)
@@ -1063,6 +1065,7 @@ export function ImageGenPanel(props: {
         primary,
         [
           { id: 'copy', label: tt('image.copy'), onSelect: () => { void copyImage(image) } },
+          { id: 'redact', label: tt('redact.menu'), onSelect: () => { setRedactTarget(image) } },
           ...(privacyMode ? [] : [{ id: 'share', label: tt('share.image'), onSelect: () => { setShareImage(image) } }]),
           ...(galleryViewingId === null ? [
             { id: 'gallery', label: tt('gallery.add'), onSelect: () => { void addToGallery(image, request) } },
@@ -1081,6 +1084,18 @@ export function ImageGenPanel(props: {
   const copyImage = async (image: GeneratedImage): Promise<void> => {
     setImageMenu(null)
     try { await copyGeneratedImage(image); setCopyNotice('copied') } catch { setCopyNotice('failed') }
+    if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current)
+    copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), 2500)
+  }
+  const applyRedaction = async (image: GeneratedImage, mask: string): Promise<void> => {
+    setImageMenu(null)
+    try {
+      const result = await redactImageWithMask(srcOf(image), mask)
+      openPreview([redactedImage(result.dataUrl, result.width, result.height)], 0)
+      setCopyNotice('redacted')
+    } catch {
+      setCopyNotice('redact-failed')
+    }
     if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current)
     copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), 2500)
   }
@@ -5359,6 +5374,9 @@ export function ImageGenPanel(props: {
 
       {/* ------------------------------------------------ template library */}
       {maskEditorOpen && editSource !== undefined ? <MaskEditor src={editSource} onClose={() => setMaskEditorOpen(false)} onApply={mask => { setEditMask(mask); setMaskEditorOpen(false) }} /> : null}
+      {redactTarget !== null ? <MaskEditor src={srcOf(redactTarget)} title={tt('redact.title')} hint={tt('redact.hint')} applyLabel={tt('redact.apply')}
+        onClose={() => { setRedactTarget(null) }}
+        onApply={mask => { const target = redactTarget; setRedactTarget(null); void applyRedaction(target, mask) }} /> : null}
       {libraryOpen ? (
         <TemplateLibrary
           api={api}
@@ -5597,7 +5615,7 @@ export function ImageGenPanel(props: {
 
       {imageMenu !== null ? <ImageActionMenu x={imageMenu.x} y={imageMenu.y} groups={imageMenu.groups} label={tt('result.more')} onClose={() => { setImageMenu(null) }} /> : null}
 
-      {copyNotice !== null ? createPortal(<div className={css.imageCopyToast} role={copyNotice === 'failed' ? 'alert' : 'status'}>{tt(copyNotice === 'copied' ? 'image.copied' : 'image.copyFailed')}</div>, document.body) : null}
+      {copyNotice !== null ? createPortal(<div className={css.imageCopyToast} role={copyNotice === 'failed' || copyNotice === 'redact-failed' ? 'alert' : 'status'}>{tt(copyNotice === 'copied' ? 'image.copied' : copyNotice === 'failed' ? 'image.copyFailed' : copyNotice === 'redacted' ? 'redact.done' : 'redact.failed')}</div>, document.body) : null}
       {downloadNotice !== null ? createPortal(<div className={css.downloadToast} role="status">{downloadNotice}</div>, document.body) : null}
 
       {/* ------------------------------------------------- gallery toast */}
