@@ -31,6 +31,7 @@ import { ComplianceDialog } from './ComplianceDialog.tsx'
 import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
+import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
@@ -1393,6 +1394,7 @@ export function ImageGenPanel(props: {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [complianceOpen, setComplianceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
+  const [helpCenterOpen, setHelpCenterOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
   useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setComplianceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
@@ -3731,6 +3733,7 @@ export function ImageGenPanel(props: {
     { id: 'open-diagnostics', group: tt('commandPalette.group.open'), label: tt('diagnostics.open'), keywords: 'diagnostics logs', run: () => { setDiagnosticsOpen(true) } },
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
+    { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
     { id: 'toggle-privacy', group: tt('commandPalette.group.toggle'), label: `${tt('commandPalette.privacy')} · ${tt(privacyMode ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'privacy hide show', run: () => { setPrivacyMode(value => !value) } },
     { id: 'toggle-smart-route', group: tt('commandPalette.group.toggle'), label: `${tt('smartRoute.toggle')} · ${tt(smartRoute ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'smart route auto model', run: toggleSmartRoute },
     { id: 'toggle-quality-tier', group: tt('commandPalette.group.toggle'), label: `${tt('params.qualityTier')} · ${tt(qualityTierEnabled ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'quality tier level', disabled: activeQualityTiers.length === 0, run: () => { setQualityTierEnabled(value => !value) } },
@@ -4877,6 +4880,11 @@ export function ImageGenPanel(props: {
                   onClick={() => { setBrandKitOpen(true) }}>
                   {tt('brandKit.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-help-center=""
+                  title={tt('helpCenter.hint')}
+                  onClick={() => { setHelpCenterOpen(true) }}>
+                  {tt('helpCenter.button')}
+                </button>
                 <button
                   type="button"
                   className={css.enhanceButton}
@@ -5855,6 +5863,7 @@ export function ImageGenPanel(props: {
       <DiagnosticsPanel api={api} open={diagnosticsOpen} onClose={() => { setDiagnosticsOpen(false) }} />
       {complianceOpen ? <ComplianceDialog prompt={prompt} onChange={setPrompt} onClose={() => { setComplianceOpen(false) }} /> : null}
       {brandKitOpen ? <BrandKitDialog onApply={kit => { setPrompt(current => appendBrandPrompt(current, kit)) }} onClose={() => { setBrandKitOpen(false) }} /> : null}
+      {helpCenterOpen ? <HelpCenterDialog onClose={() => { setHelpCenterOpen(false) }} /> : null}
       {active ? <CommandPalette
         open={paletteOpen}
         items={commandPaletteItems}
