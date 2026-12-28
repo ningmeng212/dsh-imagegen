@@ -1148,6 +1148,9 @@ export function ImageGenPanel(props: {
       setEditMask(assets.mask)
       setMaskEditorOpen(false)
       continueEditing(target.image, target.source)
+      // The padded reference alone does not change the upstream output size;
+      // submit the target ratio as the requested output size.
+      setSize(ratio)
       editReferences.replace({ dataUrl: assets.image, name: 'outpaint.png', bytes: Math.floor(assets.image.length * 3 / 4),
         parentId: target.image.historyId, parentImageIndex: target.image.historyImageIndex ?? 0 })
       setPrompt(tt('outpaint.prompt'))

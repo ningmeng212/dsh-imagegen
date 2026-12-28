@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { OUTPAINT_RATIOS, outpaintPlan, parseOutpaintRatio } from '../src/client/outpaint.ts'
+import { OUTPAINT_RATIOS, outpaintMaskRect, outpaintPlan, parseOutpaintRatio } from '../src/client/outpaint.ts'
+import { GENERATION_SIZES } from '../src/client/generation-settings.ts'
 
 test('parses target ratios and rejects malformed values', () => {
   assert.equal(parseOutpaintRatio('16:9'), 16 / 9)
@@ -27,4 +28,15 @@ test('handles invalid source dimensions and exposes the supported ratios', () =>
   assert.equal(outpaintPlan(0, 100, '1:1'), undefined)
   assert.equal(outpaintPlan(100, -1, '1:1'), undefined)
   assert.deepEqual([...OUTPAINT_RATIOS], ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3'])
+})
+
+test('mask protects the original and exposes only the expanded border', () => {
+  const plan = outpaintPlan(1000, 1000, '16:9')
+  assert.deepEqual(outpaintMaskRect(plan), { x: 389, y: 0, width: 1000, height: 1000 })
+  assert.ok(outpaintMaskRect(plan).x > 0)
+  assert.ok(outpaintMaskRect(plan).width < plan.width)
+})
+
+test('every outpaint ratio is a valid generation output size', () => {
+  for (const ratio of OUTPAINT_RATIOS) assert.ok(GENERATION_SIZES.includes(ratio), ratio)
 })

@@ -19,6 +19,11 @@ export interface OutpaintAssets {
   plan: OutpaintPlan
 }
 
+/** The original image stays opaque (protected); only the new border is editable. */
+export function outpaintMaskRect(plan: OutpaintPlan): { x: number; y: number; width: number; height: number } {
+  return { x: plan.x, y: plan.y, width: plan.sourceWidth, height: plan.sourceHeight }
+}
+
 /** Parse an `W:H` ratio; malformed or non-positive input is rejected. */
 export function parseOutpaintRatio(value: string): number | undefined {
   const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(value.trim())
@@ -93,8 +98,10 @@ export async function createOutpaintAssets(src: string, ratio: OutpaintRatio): P
   mask.height = plan.height
   const maskContext = mask.getContext('2d')
   if (maskContext === null) throw new Error('canvas unavailable')
+  const opaque = outpaintMaskRect(plan)
   maskContext.fillStyle = '#ffffff'
-  maskContext.fillRect(0, 0, mask.width, mask.height)
-  maskContext.clearRect(plan.x, plan.y, source.width, source.height)
+  // MaskEditor convention: transparent pixels are editable. Keep the original
+  // area opaque and leave the padded border transparent for the model to fill.
+  maskContext.fillRect(opaque.x, opaque.y, opaque.width, opaque.height)
   return { image: canvasToDataUrl(canvas), mask: canvasToDataUrl(mask), plan }
 }
