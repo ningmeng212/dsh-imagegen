@@ -94,6 +94,8 @@ export interface GenerationSettings {
   size: string
   quality: string
   qualityTier: string
+  /** Send the native quality tier upstream; off keeps the legacy request. */
+  qualityTierEnabled: boolean
   count: number
   detail: string
   /** Model alias chosen last ('' = never chosen, use the configured default). */
@@ -112,6 +114,7 @@ export function defaultGenerationSettings(): GenerationSettings {
     size: 'auto',
     quality: 'auto',
     qualityTier: 'auto',
+    qualityTierEnabled: false,
     count: GENERATION_COUNT_MIN,
     detail: '',
     model: '',
@@ -173,6 +176,7 @@ function sanitize(raw: unknown): GenerationSettings {
   if (typeof record.size === 'string') settings.size = normalizeSize(record.size)
   if (typeof record.quality === 'string') settings.quality = normalizeQuality(record.quality)
   if (record.qualityTier !== undefined) settings.qualityTier = normalizeQualityTier(record.qualityTier)
+  if (typeof record.qualityTierEnabled === 'boolean') settings.qualityTierEnabled = record.qualityTierEnabled
   if (record.count !== undefined) settings.count = normalizeCount(record.count)
   if (typeof record.detail === 'string') settings.detail = normalizeDetail(record.detail)
   if (typeof record.model === 'string') settings.model = record.model.trim()

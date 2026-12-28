@@ -42,6 +42,7 @@ test('#68 defaults are used when nothing was stored', () => {
     size: 'auto',
     quality: 'auto',
     qualityTier: 'auto',
+    qualityTierEnabled: false,
     count: 1,
     detail: '',
     model: '',
@@ -58,6 +59,7 @@ test('#68 a written selection reads back unchanged', () => {
     size: '16:9',
     quality: '4k',
     qualityTier: 'xhigh',
+    qualityTierEnabled: true,
     count: 3,
     detail: 'high',
     model: 'gpt-image-2.6-flare',
@@ -94,6 +96,21 @@ test('#68 legacy sizes and qualities from older records still load', () => {
   assert.equal(restored.size, '1:1')
   assert.equal(restored.quality, '4k')
   assert.equal(restored.detail, '')
+  assert.equal(restored.qualityTierEnabled, false)
+})
+
+test('the quality tier switch is persisted and defaults to off', () => {
+  assert.equal(defaultGenerationSettings().qualityTierEnabled, false)
+  const storage = memoryStorage({
+    [GENERATION_SETTINGS_STORAGE_KEY]: JSON.stringify({ qualityTier: 'high', qualityTierEnabled: true }),
+  })
+  const restored = readGenerationSettings(storage)
+  assert.equal(restored.qualityTier, 'high')
+  assert.equal(restored.qualityTierEnabled, true)
+  const invalid = readGenerationSettings(memoryStorage({
+    [GENERATION_SETTINGS_STORAGE_KEY]: JSON.stringify({ qualityTierEnabled: 'yes' }),
+  }))
+  assert.equal(invalid.qualityTierEnabled, false)
 })
 
 test('#68 the image count is clamped into the supported range', () => {

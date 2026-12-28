@@ -989,6 +989,7 @@ export function ImageGenPanel(props: {
   const [size, setSize] = useState<string>(initialSettings.size)
   const [quality, setQuality] = useState<string>(initialSettings.quality)
   const [qualityTier, setQualityTier] = useState<string>(initialSettings.qualityTier)
+  const [qualityTierEnabled, setQualityTierEnabled] = useState(initialSettings.qualityTierEnabled)
   const [count, setCount] = useState(initialSettings.count)
   const [detail, setDetail] = useState(initialSettings.detail)
   const [model, setModel] = useState<string>(initialSettings.model)
@@ -1442,6 +1443,7 @@ export function ImageGenPanel(props: {
       size,
       quality,
       qualityTier,
+      qualityTierEnabled,
       count,
       detail,
       model,
@@ -1450,7 +1452,7 @@ export function ImageGenPanel(props: {
       compareModels,
       smartRoute,
     })
-  }, [size, quality, qualityTier, count, detail, model, modelChannelId, compareEnabled, compareModels, smartRoute])
+  }, [size, quality, qualityTier, qualityTierEnabled, count, detail, model, modelChannelId, compareEnabled, compareModels, smartRoute])
 
   const currentGalleryFolder = galleryFolders.find(folder => folder.id === galleryFolderFilter)
   const galleryFolderCounts = useMemo(() => {
@@ -2135,7 +2137,7 @@ export function ImageGenPanel(props: {
       prompt: promptText,
       size: activeSizes.some(option => option === size) ? size : 'auto',
       quality: activeQuality,
-      ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+      ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
       n: count,
       detail,
       ...(tab === 'edit' && editMask !== undefined ? { mask: editMask } : {}),
@@ -2225,7 +2227,7 @@ export function ImageGenPanel(props: {
       ...targetCategory === undefined ? {} : { categoryId: targetCategory },
       size: activeSizes.some(option => option === size) ? size : 'auto',
       quality: activeQuality,
-      ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+      ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
       n: count,
       detail,
       ...(tab === 'edit' && editMask !== undefined ? { mask: editMask } : {}),
@@ -2324,7 +2326,7 @@ export function ImageGenPanel(props: {
         prompt: ecommerceSlotPrompt(ecommerce, slot, index),
         size: ecommerce.size,
         quality: activeQuality,
-        ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+        ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
         n: 1,
         detail,
         ...(asset !== undefined ? { image: asset.dataUrl, refName: asset.name } : {}),
@@ -2383,9 +2385,12 @@ export function ImageGenPanel(props: {
     setEcommerceGenerating(true)
     setError(null)
     try {
-      const submitted = await Promise.all(group.map(item => item.taskId === undefined
-        ? api.taskSubmit({ ...item.source, noCache: true })
-        : api.taskRetry(item.taskId)))
+      const submitted = await Promise.all(group.map(item => {
+        if (item.taskId !== undefined) return api.taskRetry(item.taskId)
+        const request: GenerateRequest = { ...item.source, noCache: true }
+        if (!qualityTierEnabled) delete request.qualityTier
+        return api.taskSubmit(request)
+      }))
       for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
       setTasks(previous => [...submitted, ...previous])
     } catch (caught) {
@@ -2615,7 +2620,7 @@ export function ImageGenPanel(props: {
     channelId: modelChannelId,
     size,
     quality,
-    ...(qualityTier === 'auto' ? {} : { qualityTier }),
+    ...(qualityTierEnabled ? { qualityTier: normalizeQualityTier(qualityTier) } : {}),
     n: count,
     detail,
     references: generationMode === 'edit'
@@ -3074,6 +3079,7 @@ export function ImageGenPanel(props: {
           }
         }
       }
+      const sendQualityTier = qualityTierEnabled
       applyHistorySettings(group)
       if (mode === 'edit') {
         const first = primary
@@ -3091,16 +3097,20 @@ export function ImageGenPanel(props: {
       setHistoryIdForMode(mode, null)
       setGalleryIds(previous => ({ ...previous, [mode]: null }))
       setComparison(null)
-      const submitted = await Promise.all(targets.map((target, index) => api.taskSubmit(buildHistoryRerunRequest(
-        target.entry,
-        { model: target.choice.model, channelId: target.choice.channelId },
-        {
-          referenceImages: restoredRefs[index]!.map(srcOf),
-          comparisonId,
-          comparisonModels,
-          preserveProvenance: targets.length === 1,
-        },
-      ))))
+      const submitted = await Promise.all(targets.map((target, index) => {
+        const request = buildHistoryRerunRequest(
+          target.entry,
+          { model: target.choice.model, channelId: target.choice.channelId },
+          {
+            referenceImages: restoredRefs[index]!.map(srcOf),
+            comparisonId,
+            comparisonModels,
+            preserveProvenance: targets.length === 1,
+          },
+        )
+        if (!sendQualityTier) delete request.qualityTier
+        return api.taskSubmit(request)
+      }))
       for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
       setTasks(previous => [...submitted, ...previous.filter(item => !submitted.some(task => task.id === item.id))])
       if (viewRequestId === historyViewRequestRef.current) {
@@ -3210,7 +3220,7 @@ export function ImageGenPanel(props: {
       prompt: prompt.trim(),
       size,
       quality: activeQuality,
-      ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+      ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
       detail,
       ...sourceRefName === undefined ? {} : { refName: sourceRefName },
     }
@@ -4854,20 +4864,33 @@ export function ImageGenPanel(props: {
             {isGeneration && smartRoute ? <span className={css.paramHint}>{tt('smartRoute.hint')}</span> : null}
             {isGeneration && activeQualityTiers.length > 0 ? (
               <div className={css.footerTier}>
-                <span className={css.paramLabel} title={tt('qualityTier.hint')}>{tt('params.qualityTier')}</span>
                 <div className={css.optionRow}>
-                  {activeQualityTiers.map(option => (
-                    <Pill
-                      key={option}
-                      active={activeQualityTier === option}
-                      onClick={() => { setQualityTier(option) }}
-                      className={css.optionPill}
-                    >
-                      {tt(`qualityTier.${option}` as const)}
-                    </Pill>
-                  ))}
+                  <span className={css.paramLabel} title={tt('qualityTier.hint')}>{tt('params.qualityTier')}</span>
+                  <Pill
+                    active={qualityTierEnabled}
+                    onClick={() => { setQualityTierEnabled(enabled => !enabled) }}
+                    className={css.optionPill}
+                  >
+                    {tt(qualityTierEnabled ? 'qualityTier.enabled' : 'qualityTier.disabled')}
+                  </Pill>
                 </div>
-                {qualityTierPartial ? <span className={css.paramHint}>{tt('qualityTier.partial')}</span> : null}
+                {qualityTierEnabled ? (
+                  <>
+                    <div className={css.optionRow}>
+                      {activeQualityTiers.map(option => (
+                        <Pill
+                          key={option}
+                          active={activeQualityTier === option}
+                          onClick={() => { setQualityTier(option) }}
+                          className={css.optionPill}
+                        >
+                          {tt(`qualityTier.${option}` as const)}
+                        </Pill>
+                      ))}
+                    </div>
+                    {qualityTierPartial ? <span className={css.paramHint}>{tt('qualityTier.partial')}</span> : null}
+                  </>
+                ) : <span className={css.paramHint}>{tt('qualityTier.offHint')}</span>}
               </div>
             ) : null}
             {isGeneration && !smartRoute ? <div className={css.compareControl}>
