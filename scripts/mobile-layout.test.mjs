@@ -58,3 +58,13 @@ test('phone result boards stay two columns instead of stacking landscape pairs',
   assert.match(resultCss, /\.grid\[data-compact\]\[data-scroll\]\s*>\s*\.row\s*\{[^}]*min-height:\s*0/)
   assert.match(resultCss, /\.grid\[data-landscape-pair\]:not\(\[data-compact\]\)\s*>\s*\.row/)
 })
+
+test('mobile gallery toolbar actions stay compact below the folder title', () => {
+  const stacked = section(
+    panelCss,
+    '@media (max-width: 900px), (orientation: landscape) and (max-height: 600px) {',
+    '.comparisonPpt {',
+  )
+  assert.match(stacked, /\.galleryToolbar\s*\{[^}]*justify-content:\s*flex-start/)
+  assert.match(stacked, /\.galleryToolbarActions\s*\{[^}]*flex:\s*none/)
+})
