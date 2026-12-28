@@ -69,7 +69,7 @@ import {
   readGenerationSettings,
   writeGenerationSettings,
 } from './generation-settings.ts'
-import { BASE_IMAGE_RATIOS, describeModel, imageRatiosFor, promptCharLimit } from '../model-catalog.ts'
+import { BASE_IMAGE_RATIOS, describeModel, imageRatiosFor, nativeQualityTiersFor, promptCharLimit } from '../model-catalog.ts'
 import { CHAT_IMAGE_EVENT, type ChatImageEventDetail, type ConversationService } from './conversation-sync.ts'
 import { useConversationImageAttachment } from './use-conversation-image-attachment.tsx'
 import { ConversationSessionPicker } from './ConversationSessionPicker.tsx'
@@ -3499,6 +3499,8 @@ export function ImageGenPanel(props: {
   const activeQuality = activeQualities.some(option => option === quality) ? quality : 'auto'
   const activeQualityTiers = qualityTierOptionsFor(qualityTargetChoices.map(upstreamIdForChoice))
   const activeQualityTier = activeQualityTiers.some(option => option === qualityTier) ? qualityTier : 'auto'
+  const qualityTierPartial = activeQualityTiers.length > 0
+    && qualityTargetChoices.some(choice => !nativeQualityTiersFor(upstreamIdForChoice(choice)).some(option => option === activeQualityTier))
   const openCompareDrawer = (): void => {
     setCompareDrawerOpen(true)
     if (!compareEnabled) {
@@ -4785,6 +4787,7 @@ export function ImageGenPanel(props: {
                     </Pill>
                   ))}
                 </div>
+                {qualityTierPartial ? <span className={css.paramHint}>{tt('qualityTier.partial')}</span> : null}
               </div>
             ) : null}
             {isGeneration ? <div className={css.compareControl}>

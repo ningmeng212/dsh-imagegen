@@ -28,10 +28,13 @@ export function qualityOptionsFor(models: readonly string[]): readonly Generatio
   return GENERATION_QUALITIES.filter(option => option !== '8k' || supports8k)
 }
 
-/** Upstream-native quality tiers shared by every target model, if any. */
+/** Upstream-native quality tiers supported by at least one target model.
+ *  Each model applies only the tiers it documents; the engine ignores the
+ *  field for models without native support, so a mixed comparison still lets
+ *  a sunburst target use its tiers. */
 export function qualityTierOptionsFor(models: readonly string[]): readonly NativeQualityTier[] {
   if (models.length === 0) return []
-  return NATIVE_QUALITY_TIERS.filter(tier => models.every(model => nativeQualityTiersFor(model).includes(tier)))
+  return NATIVE_QUALITY_TIERS.filter(tier => models.some(model => nativeQualityTiersFor(model).includes(tier)))
 }
 
 /** Normalize a saved/passed native quality tier. */

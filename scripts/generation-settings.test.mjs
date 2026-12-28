@@ -117,11 +117,13 @@ test('8K is offered only when every target model supports Nano Banana 3 quality 
   assert.ok(!qualityOptionsFor([]).includes('8k'))
 })
 
-test('native quality tiers are offered only for gpt-image-2.6-sunburst targets', () => {
-  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst']), ['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
-  assert.deepEqual(qualityTierOptionsFor(['packapi/gpt-image-2.6-sunburst']), ['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
-  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst', 'gpt-image-2.6-sunburst']), ['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
-  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst', 'gpt-image-2']), [])
+test('native quality tiers are offered when at least one target supports them', () => {
+  const allTiers = ['auto', 'low', 'medium', 'high', 'xhigh', 'max']
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst']), allTiers)
+  assert.deepEqual(qualityTierOptionsFor(['packapi/gpt-image-2.6-sunburst']), allTiers)
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst', 'gpt-image-2.6-sunburst']), allTiers)
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2.6-sunburst', 'gpt-image-2']), allTiers, 'mixed comparisons keep the sunburst target selectable')
+  assert.deepEqual(qualityTierOptionsFor(['gpt-image-2', 'gpt-image-2.6-sunburst']), allTiers, 'order does not matter')
   assert.deepEqual(qualityTierOptionsFor(['gpt-image-2']), [])
   assert.deepEqual(qualityTierOptionsFor([]), [])
   assert.equal(normalizeQualityTier('XHIGH'), 'xhigh')
