@@ -13,6 +13,8 @@ import {
   qualityOptionsFor,
   qualityTierOptionsFor,
   readGenerationSettings,
+  smartQualityOptionsFor,
+  smartSizesFor,
   writeGenerationSettings,
 } from '../src/client/generation-settings.ts'
 
@@ -46,6 +48,7 @@ test('#68 defaults are used when nothing was stored', () => {
     channelId: '',
     compareEnabled: false,
     compareModels: [],
+    smartRoute: false,
   })
 })
 
@@ -61,6 +64,7 @@ test('#68 a written selection reads back unchanged', () => {
     channelId: 'packapi',
     compareEnabled: true,
     compareModels: [compareKey('packapi', 'gpt-image-2.6-flare'), compareKey('xlink', 'gpt-image-2.5-flare')],
+    smartRoute: true,
   }
   writeGenerationSettings(storage, settings)
   assert.deepEqual(readGenerationSettings(storage), settings)
@@ -115,6 +119,16 @@ test('8K is offered only when every target model supports Nano Banana 3 quality 
   assert.ok(!qualityOptionsFor(['gpt-image-2']).includes('8k'))
   assert.ok(!qualityOptionsFor(['nanobanana3', 'gpt-image-2']).includes('8k'))
   assert.ok(!qualityOptionsFor([]).includes('8k'))
+})
+
+test('smart routing offers the union of candidate sizes and qualities', () => {
+  assert.deepEqual(smartSizesFor(['gpt-image-2.6-sunburst']), ['auto', '1:1', '3:4', '4:3', '9:16', '2:3', '3:2', '16:9', '21:9'])
+  assert.ok(smartSizesFor(['nanobanana3']).includes('4:5'))
+  assert.ok(smartSizesFor(['nanobanana3', 'gpt-image-2']).includes('4:5'), 'one Nano Banana 3 candidate keeps its extended ratios')
+  assert.ok(!smartSizesFor(['gpt-image-2', 'gpt-image-2.6-sunburst']).includes('4:5'))
+  assert.ok(smartQualityOptionsFor(['nanobanana3', 'gpt-image-2']).includes('8k'), 'one 8K candidate is enough for smart routing')
+  assert.ok(!qualityOptionsFor(['nanobanana3', 'gpt-image-2']).includes('8k'), 'comparison still needs every target to support 8K')
+  assert.ok(!smartQualityOptionsFor([]).includes('8k'))
 })
 
 test('native quality tiers are offered when at least one target supports them', () => {

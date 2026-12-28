@@ -24,6 +24,7 @@ import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, po
 import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { normalizeImageModels } from './image-models.ts'
 import { normalizeNativeQualityTier } from './model-catalog.ts'
+import { routeImageModel } from './model-router.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
 import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCategory, deleteHistoryCategory, emptyHistoryTrash, listHistory, listHistoryCategories, listHistoryTrash, purgeHistory, readHistoryImage, readHistoryThumb, removeHistory, removeHistoryMany, renameHistoryCategory, renameHistoryTitle, restoreHistory, saveHistoryThumb } from './history-store.ts'
 import { sanitizeRefName } from './ref-name.ts'
@@ -410,6 +411,7 @@ function parseGenerateRequest(body: Record<string, unknown>): GenerateRequest | 
   return {
     mode: body.mode === 'edit' ? 'edit' : 'text',
     model: typeof body.model === 'string' ? body.model : '',
+    ...body.autoRoute === true ? { autoRoute: true } : {},
     prompt,
     size: typeof body.size === 'string' ? body.size : 'auto',
     quality: typeof body.quality === 'string' ? body.quality : 'auto',
@@ -744,6 +746,21 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     const view = channelViewOf()
     if (view.channels.length === 0) {
       return { ok: false, code: 'no-channels', message: '尚未配置任何渠道：请先打开「设置 → 生图配置」添加渠道并填写 API 地址与密钥' }
+    }
+    if (request.autoRoute === true) {
+      const routed = routeImageModel(view, request)
+      if (!routed.ok) return { ok: false, code: routed.code, message: routed.message }
+      const { autoRoute: _autoRoute, ...concrete } = request
+      return {
+        ok: true,
+        request: {
+          ...concrete,
+          model: routed.route.model,
+          upstream: routed.route.upstream,
+          channelId: routed.route.channelId,
+          channel: routed.route.channel,
+        },
+      }
     }
     const explicit = view.channels.find(candidate => candidate.id === request.channelId)
     const defaults = view.channels.find(candidate => candidate.id === view.defaultChannelId) ?? view.channels[0]

@@ -67,6 +67,8 @@ import {
   qualityOptionsFor,
   qualityTierOptionsFor,
   readGenerationSettings,
+  smartQualityOptionsFor,
+  smartSizesFor,
   writeGenerationSettings,
 } from './generation-settings.ts'
 import { BASE_IMAGE_RATIOS, describeModel, imageRatiosFor, nativeQualityTiersFor, promptCharLimit } from '../model-catalog.ts'
@@ -991,6 +993,8 @@ export function ImageGenPanel(props: {
   const [model, setModel] = useState<string>(initialSettings.model)
   const [modelChannelId, setModelChannelId] = useState<string>(initialSettings.channelId)
   const [compareEnabled, setCompareEnabled] = useState(initialSettings.compareEnabled)
+  /** Host-side smart routing: resolve the concrete model per request. */
+  const [smartRoute, setSmartRoute] = useState(initialSettings.smartRoute)
   /** Compare selections are `${channelId}\0${model}` so duplicate aliases stay distinct. */
   const [compareModels, setCompareModels] = useState<string[]>(initialSettings.compareModels)
   const [compareDrawerOpen, setCompareDrawerOpen] = useState(false)
@@ -1429,8 +1433,9 @@ export function ImageGenPanel(props: {
       channelId: modelChannelId,
       compareEnabled,
       compareModels,
+      smartRoute,
     })
-  }, [size, quality, qualityTier, count, detail, model, modelChannelId, compareEnabled, compareModels])
+  }, [size, quality, qualityTier, count, detail, model, modelChannelId, compareEnabled, compareModels, smartRoute])
 
   const currentGalleryFolder = galleryFolders.find(folder => folder.id === galleryFolderFilter)
   const galleryFolderCounts = useMemo(() => {
@@ -2093,7 +2098,7 @@ export function ImageGenPanel(props: {
       return
     }
     const selectedChoice = resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)
-    if (!channelReady(selectedChoice.channelId)) {
+    if (!(smartRoute ? smartReady : channelReady(selectedChoice.channelId))) {
       openSettingsGuide('generation')
       return
     }
@@ -2130,34 +2135,38 @@ export function ImageGenPanel(props: {
     setError(null)
     setSubmitting(true)
     try {
-      const targetChoices = (compareEnabled ? orderedStudioChoices(modeGroups, compareModels, compareKey) : [selectedChoice])
+      const targetChoices = smartRoute ? [] : (compareEnabled ? orderedStudioChoices(modeGroups, compareModels, compareKey) : [selectedChoice])
         .filter(choice => modeGroups.some(group => group.id === choice.channelId && group.models.includes(choice.model)))
-      if (targetChoices.length === 0) {
+      if (!smartRoute && targetChoices.length === 0) {
         setError(tt('compare.selectRequired'))
         return
       }
-      if (!targetChoices.every(choice => channelReady(choice.channelId))) {
+      if (!smartRoute && !targetChoices.every(choice => channelReady(choice.channelId))) {
         openSettingsGuide('generation')
         return
       }
-      const referenceLimit = Math.min(...targetChoices.map(referenceLimitForChoice))
+      const referenceLimit = smartRoute
+        ? Math.max(...smartTargetChoices.map(referenceLimitForChoice))
+        : Math.min(...targetChoices.map(referenceLimitForChoice))
       if (tab === 'edit' && editReferences.images.length > referenceLimit) {
         setError(tt('edit.modelLimit', { count: referenceLimit }))
         return
       }
       const comparisonId = newComparisonId()
       if (targetCategory === undefined && historyCategoryFilter !== null) selectHistoryOverview(null)
-      const comparisonFields = { comparisonId, comparisonModels: targetChoices.map(choice => choice.model) }
       const viewRequestId = beginResultNavigation(baseRequest.mode)
       pendingHistoryRestores.current.delete(baseRequest.mode)
       setHistoryIdForMode(baseRequest.mode, null)
       setGalleryIds(previous => ({ ...previous, [baseRequest.mode]: null }))
-      const submitted = await Promise.all(targetChoices.map(choice => api.taskSubmit({
-        ...baseRequest,
-        model: choice.model,
-        ...choice.channelId === '' ? {} : { channelId: choice.channelId },
-        ...comparisonFields,
-      })))
+      const submitted = smartRoute
+        ? [await api.taskSubmit({ ...baseRequest, model: 'auto', autoRoute: true })]
+        : await Promise.all(targetChoices.map(choice => api.taskSubmit({
+          ...baseRequest,
+          model: choice.model,
+          ...choice.channelId === '' ? {} : { channelId: choice.channelId },
+          comparisonId,
+          comparisonModels: targetChoices.map(item => item.model),
+        })))
       for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
       if (targetCategory !== undefined) setCategoryExpansion(previous => new Map(previous).set(targetCategory, true))
       setTasks(previous => [...submitted, ...previous.filter(item => !submitted.some(task => task.id === item.id))])
@@ -2191,7 +2200,7 @@ export function ImageGenPanel(props: {
     if (matrixBusy || submitting) return
     const selectedChoice = resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)
     if (!enabled) { openSettingsGuide('disabled'); return }
-    if (!channelReady(selectedChoice.channelId)) { openSettingsGuide('generation'); return }
+    if (!(smartRoute ? smartReady : channelReady(selectedChoice.channelId))) { openSettingsGuide('generation'); return }
     if (tab === 'edit' && editReferences.images.length === 0) { setError(tt('edit.required')); return }
     const targetCategory = selectedHistoryCategory !== null && selectedHistoryCategory !== HISTORY_UNCATEGORIZED && historyKnownCategoryIds.has(selectedHistoryCategory)
       ? selectedHistoryCategory : undefined
@@ -2216,32 +2225,43 @@ export function ImageGenPanel(props: {
     setError(null)
     setMatrixBusy(true)
     try {
-      const targetChoices = (compareEnabled ? orderedStudioChoices(modeGroups, compareModels, compareKey) : [selectedChoice])
+      const targetChoices = smartRoute ? [] : (compareEnabled ? orderedStudioChoices(modeGroups, compareModels, compareKey) : [selectedChoice])
         .filter(choice => modeGroups.some(group => group.id === choice.channelId && group.models.includes(choice.model)))
-      if (targetChoices.length === 0) { setError(tt('compare.selectRequired')); return }
-      if (!targetChoices.every(choice => channelReady(choice.channelId))) { openSettingsGuide('generation'); return }
-      const referenceLimit = Math.min(...targetChoices.map(referenceLimitForChoice))
+      if (!smartRoute && targetChoices.length === 0) { setError(tt('compare.selectRequired')); return }
+      if (!smartRoute && !targetChoices.every(choice => channelReady(choice.channelId))) { openSettingsGuide('generation'); return }
+      const referenceLimit = smartRoute
+        ? Math.max(...smartTargetChoices.map(referenceLimitForChoice))
+        : Math.min(...targetChoices.map(referenceLimitForChoice))
       if (tab === 'edit' && editReferences.images.length > referenceLimit) {
         setError(tt('edit.modelLimit', { count: referenceLimit }))
         return
       }
-      if (prompts.length * targetChoices.length > MAX_PROMPT_MATRIX_OUTPUTS) {
-        setError(tt('matrix.tooMany', { count: prompts.length * targetChoices.length, limit: MAX_PROMPT_MATRIX_OUTPUTS }))
+      const outputCount = prompts.length * (smartRoute ? 1 : targetChoices.length)
+      if (outputCount > MAX_PROMPT_MATRIX_OUTPUTS) {
+        setError(tt('matrix.tooMany', { count: outputCount, limit: MAX_PROMPT_MATRIX_OUTPUTS }))
         return
       }
       const submittedAll: GenerationTask[] = []
-      for (const promptText of prompts) {
-        const comparisonId = newComparisonId()
-        const comparisonFields = { comparisonId, comparisonModels: targetChoices.map(choice => choice.model) }
-        const submitted = await Promise.all(targetChoices.map(choice => api.taskSubmit({
-          ...baseRequest,
-          prompt: promptText,
-          model: choice.model,
-          ...choice.channelId === '' ? {} : { channelId: choice.channelId },
-          ...comparisonFields,
-        })))
-        for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
-        submittedAll.push(...submitted)
+      if (smartRoute) {
+        for (const promptText of prompts) {
+          const task = await api.taskSubmit({ ...baseRequest, prompt: promptText, model: 'auto', autoRoute: true })
+          submittedTaskIdsRef.current.add(task.id)
+          submittedAll.push(task)
+        }
+      } else {
+        for (const promptText of prompts) {
+          const comparisonId = newComparisonId()
+          const comparisonFields = { comparisonId, comparisonModels: targetChoices.map(choice => choice.model) }
+          const submitted = await Promise.all(targetChoices.map(choice => api.taskSubmit({
+            ...baseRequest,
+            prompt: promptText,
+            model: choice.model,
+            ...choice.channelId === '' ? {} : { channelId: choice.channelId },
+            ...comparisonFields,
+          })))
+          for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
+          submittedAll.push(...submitted)
+        }
       }
       if (targetCategory !== undefined) setCategoryExpansion(previous => new Map(previous).set(targetCategory, true))
       setTasks(previous => [...submittedAll, ...previous.filter(item => !submittedAll.some(task => task.id === item.id))])
@@ -2277,23 +2297,21 @@ export function ImageGenPanel(props: {
   const handleEcommerceGenerate = async (): Promise<void> => {
     if (ecommerceGenerateDisabled) return
     const selectedChoice = resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)
-    if (!enabled || !channelReady(selectedChoice.channelId)) { openSettingsGuide('generation'); return }
+    if (!enabled || !(smartRoute ? smartReady : channelReady(selectedChoice.channelId))) { openSettingsGuide('generation'); return }
     const projectId = ecommerce.projectId || newComparisonId()
     const buildRequest = (slot: ProductSetSlot, index: number): GenerateRequest => {
       // Each slot picks one reference by asset role; a slot without a matching
       // asset (or 'none') falls back to text-to-image.
       const refRole = slot.refRole ?? 'product'
       const asset = refRole === 'none' ? undefined : ecommerceAssets.find(item => item.role === refRole)
-      return {
+      const base = {
         mode: asset !== undefined ? 'edit' as const : 'text' as const,
-        model: selectedChoice.model,
         prompt: ecommerceSlotPrompt(ecommerce, slot, index),
         size: ecommerce.size,
         quality: activeQuality,
         ...(activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
         n: 1,
         detail,
-        ...(selectedChoice.channelId === '' ? {} : { channelId: selectedChoice.channelId }),
         ...(asset !== undefined ? { image: asset.dataUrl, refName: asset.name } : {}),
         workflow: 'ecommerce' as const,
         projectId,
@@ -2301,6 +2319,9 @@ export function ImageGenPanel(props: {
         slotKey: `${slot.key}-${index + 1}`,
         slotLabel: slot.label,
       }
+      return smartRoute
+        ? { ...base, model: 'auto', autoRoute: true }
+        : { ...base, model: selectedChoice.model, ...(selectedChoice.channelId === '' ? {} : { channelId: selectedChoice.channelId }) }
     }
     // Anchor chain: with a main-image slot enabled, only the main image is
     // submitted now; the remaining slots follow once it completes (see the
@@ -2557,6 +2578,7 @@ export function ImageGenPanel(props: {
     setDetail(normalizeDetail(entry.detail))
     setModel(restored.model)
     setModelChannelId(restored.channelId)
+    setSmartRoute(false)
     // A comparison run carries every model it submitted: restore the whole set
     // so one click reproduces the comparison instead of a single image.
     const recordedChoices = (group.key.startsWith('thread:') ? [entry] : group.entries).map(record => resolveModelChoice(targetGroups, { channelId: record.channelId ?? '', model: record.model }, defaultChannelId))
@@ -2599,6 +2621,7 @@ export function ImageGenPanel(props: {
     setDetail(normalizeDetail(recipe.detail))
     setModel(restored.model)
     setModelChannelId(restored.channelId)
+    setSmartRoute(false)
     setCompareEnabled(false)
     setCompareModels([])
     setComparison(null)
@@ -3473,35 +3496,46 @@ export function ImageGenPanel(props: {
     }
   }
 
-  // Prompt hard limit of the model the generate button will actually use
-  // (mirrors handleGenerate's pick). Over the limit the counter turns red and
-  // the button locks — the engine would fast-fail anyway, but the user sees
-  // why before spending a click.
-  const activeModel = modeModels.includes(model) ? model : modeModels[0] ?? ''
-  const promptLimit = promptCharLimit(activeModel)
-  const promptOverLimit = promptLimit !== null && prompt.trim().length >= promptLimit
-
+  const smartTargetChoices: ModelPickerValue[] = modeGroups.flatMap(group => group.models.map(model => ({ channelId: group.id, model })))
+  const smartReady = smartTargetChoices.some(choice => channelReady(choice.channelId))
   const editTargetChoices = (compareEnabled ? compareModels.map(modelChoiceFromKey).filter((choice): choice is ModelPickerValue => choice !== undefined) : [resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)])
     .filter(choice => modeGroups.some(group => group.id === choice.channelId && group.models.includes(choice.model)))
   const upstreamIdForChoice = (choice: ModelPickerValue): string =>
     config?.channels?.find(channel => channel.id === choice.channelId)?.models.find(mapping => mapping.alias === choice.model)?.id ?? choice.model
-  const targetRatios = editTargetChoices.map(choice => imageRatiosFor(upstreamIdForChoice(choice)))
-  const activeSizes = SIZES.filter(option => option === 'auto' || (targetRatios.length > 0
-    ? targetRatios.every(ratios => ratios.includes(option))
-    : (BASE_IMAGE_RATIOS as readonly string[]).includes(option)))
+  const smartUpstreamIds = smartTargetChoices.map(upstreamIdForChoice)
+  const targetRatios = (smartRoute ? smartTargetChoices : editTargetChoices).map(choice => imageRatiosFor(upstreamIdForChoice(choice)))
+  const activeSizes = smartRoute
+    ? smartSizesFor(smartUpstreamIds)
+    : SIZES.filter(option => option === 'auto' || (targetRatios.length > 0
+      ? targetRatios.every(ratios => ratios.includes(option))
+      : (BASE_IMAGE_RATIOS as readonly string[]).includes(option)))
   const activeSize = activeSizes.some(option => option === size) ? size : 'auto'
   // 8K is a Nano Banana 3 capability. Keep the historical 1K/2K/4K choices
   // for every model, and reveal 8K only when every target model accepts it.
   const qualityTargetChoices = workspace === 'ecommerce'
     ? [resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)]
     : editTargetChoices
-  const activeQualities = qualityOptionsFor(qualityTargetChoices.map(upstreamIdForChoice))
+  const effectiveQualityTargetChoices = smartRoute ? smartTargetChoices : qualityTargetChoices
+  const effectiveUpstreamIds = effectiveQualityTargetChoices.map(upstreamIdForChoice)
+  const activeQualities = smartRoute ? smartQualityOptionsFor(effectiveUpstreamIds) : qualityOptionsFor(effectiveUpstreamIds)
   const activeQuality = activeQualities.some(option => option === quality) ? quality : 'auto'
-  const activeQualityTiers = qualityTierOptionsFor(qualityTargetChoices.map(upstreamIdForChoice))
+  const activeQualityTiers = qualityTierOptionsFor(effectiveUpstreamIds)
   const activeQualityTier = activeQualityTiers.some(option => option === qualityTier) ? qualityTier : 'auto'
-  const qualityTierPartial = activeQualityTiers.length > 0
-    && qualityTargetChoices.some(choice => !nativeQualityTiersFor(upstreamIdForChoice(choice)).some(option => option === activeQualityTier))
+  const qualityTierPartial = !smartRoute && activeQualityTiers.length > 0
+    && effectiveQualityTargetChoices.some(choice => !nativeQualityTiersFor(upstreamIdForChoice(choice)).some(option => option === activeQualityTier))
+  // Prompt hard limit of the model(s) the generate button may use. Smart
+  // routing can pick any connected candidate, so a single candidate without a
+  // documented limit means the whole run is effectively unlimited; otherwise
+  // the most generous candidate sets the cap.
+  const promptLimits: Array<number | null> = smartRoute
+    ? smartUpstreamIds.map(promptCharLimit)
+    : [promptCharLimit(upstreamIdForChoice(resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)))]
+  const promptLimit = promptLimits.length === 0 || promptLimits.some(limit => limit === null)
+    ? null
+    : Math.max(...promptLimits as number[])
+  const promptOverLimit = promptLimit !== null && prompt.trim().length >= promptLimit
   const openCompareDrawer = (): void => {
+    if (smartRoute) return
     setCompareDrawerOpen(true)
     if (!compareEnabled) {
       setCompareEnabled(true)
@@ -3511,18 +3545,28 @@ export function ImageGenPanel(props: {
       }
     }
   }
+  const toggleSmartRoute = (): void => {
+    const next = !smartRoute
+    setSmartRoute(next)
+    if (next) {
+      setCompareEnabled(false)
+      setCompareModels([])
+    }
+  }
   const toggleCompareModel = (key: string): void => {
     const next = compareModels.includes(key) ? compareModels.filter(value => value !== key) : [...compareModels, key]
     setCompareModels(next)
     setCompareEnabled(next.length > 0)
   }
-  const editLimit = editTargetChoices.length > 0 ? Math.min(...editTargetChoices.map(referenceLimitForChoice)) : EDIT_REFERENCE_LIMIT
+  const editLimit = smartRoute
+    ? (smartTargetChoices.length > 0 ? Math.max(...smartTargetChoices.map(referenceLimitForChoice)) : EDIT_REFERENCE_LIMIT)
+    : editTargetChoices.length > 0 ? Math.min(...editTargetChoices.map(referenceLimitForChoice)) : EDIT_REFERENCE_LIMIT
   editReferenceLimitRef.current = editLimit
   const referencePolicyWarning = tab === 'edit' && editReferences.images.length > editLimit ? tt('edit.modelLimit', { count: editLimit }) : null
-  const generateDisabled = submitting || modeModels.length === 0 || promptOverLimit || (tab === 'edit' && (editReferences.reading || referencePolicyWarning !== null))
+  const generateDisabled = submitting || !(smartRoute ? smartReady : modeModels.length > 0) || promptOverLimit || (tab === 'edit' && (editReferences.reading || referencePolicyWarning !== null))
   const ecommerceSlots = ecommerce.slots.filter(slot => slot.enabled && slot.count > 0)
   const ecommerceTotal = ecommerceSlots.reduce((total, slot) => total + slot.count, 0)
-  const ecommerceGenerateDisabled = submitting || ecommerceGenerating || ecommerceSlots.length === 0 || ecommerce.productName.trim() === '' || (ecommerce.language === 'custom' && effectiveEcommerceLanguage(ecommerce) === '')
+  const ecommerceGenerateDisabled = submitting || ecommerceGenerating || ecommerceSlots.length === 0 || ecommerce.productName.trim() === '' || (ecommerce.language === 'custom' && effectiveEcommerceLanguage(ecommerce) === '') || (smartRoute && !smartReady)
   const ecommerceFileInput = useRef<HTMLInputElement>(null)
   /** Which group (主图/风格) the shared file input uploads into. */
   const ecommerceUploadRoleRef = useRef<'product' | 'style'>('product')
@@ -4552,17 +4596,25 @@ export function ImageGenPanel(props: {
                 </div>
                 <div className={css.ecommerceSection}>
                   <h3>{tt('ecommerce.generation')}</h3>
-                  <ModelPicker
-                    groups={modeGroups}
-                    value={{ channelId: modelChannelId, model }}
-                    channelLabel={tt('model.channel')}
-                    modelLabel={tt('model.label')}
-                    channelPlaceholder={tt('model.channelPlaceholder')}
-                    emptyLabel={tt('model.noEditModels')}
-                    ariaLabel={tt('model.label')}
-                    disabled={submitting}
-                    onChange={choice => { setModelChannelId(choice.channelId); setModel(choice.model) }}
-                  />
+                  {smartRoute ? (
+                    <div className={css.paramHint}>{tt('smartRoute.summary')}</div>
+                  ) : (
+                    <ModelPicker
+                      groups={modeGroups}
+                      value={{ channelId: modelChannelId, model }}
+                      channelLabel={tt('model.channel')}
+                      modelLabel={tt('model.label')}
+                      channelPlaceholder={tt('model.channelPlaceholder')}
+                      emptyLabel={tt('model.noEditModels')}
+                      ariaLabel={tt('model.label')}
+                      disabled={submitting}
+                      onChange={choice => { setModelChannelId(choice.channelId); setModel(choice.model) }}
+                    />
+                  )}
+                  <div className={css.optionRow}>
+                    <Pill active={smartRoute} onClick={toggleSmartRoute} className={css.optionPill}>{tt('smartRoute.toggle')}</Pill>
+                  </div>
+                  {smartRoute ? <span className={css.paramHint}>{tt('smartRoute.hint')}</span> : null}
                   <div className={css.optionRow}>{activeQualities.map(option => <Pill key={option} active={activeQuality === option} onClick={() => { setQuality(option) }} className={css.optionPill}>{tt(`quality.${option}` as const)}</Pill>)}</div>
                   {activeQualityTiers.length > 0 ? (
                     <div className={css.paramGroup}>
@@ -4758,20 +4810,33 @@ export function ImageGenPanel(props: {
                 )}
               </div>
             ) : null}
-            {isGeneration ? <label className={css.modelWrap}>
-              <span className={css.modelLabel}>{tt('model.channel')} / {tt('model.label')}</span>
-              <ModelPicker
-                groups={modeGroups}
-                value={{ channelId: modelChannelId, model }}
-                channelLabel={tt('model.channel')}
-                modelLabel={tt('model.label')}
-                channelPlaceholder={tt('model.channelPlaceholder')}
-                emptyLabel={tt('model.noEditModels')}
-                ariaLabel={tt('model.label')}
-                disabled={submitting}
-                onChange={choice => { setModelChannelId(choice.channelId); setModel(choice.model) }}
-              />
-            </label> : null}
+            {isGeneration ? (smartRoute ? (
+              <div className={css.modelWrap}>
+                <span className={css.modelLabel}>{tt('model.channel')} / {tt('model.label')}</span>
+                <span className={css.paramHint}>{tt('smartRoute.summary')}</span>
+              </div>
+            ) : (
+              <label className={css.modelWrap}>
+                <span className={css.modelLabel}>{tt('model.channel')} / {tt('model.label')}</span>
+                <ModelPicker
+                  groups={modeGroups}
+                  value={{ channelId: modelChannelId, model }}
+                  channelLabel={tt('model.channel')}
+                  modelLabel={tt('model.label')}
+                  channelPlaceholder={tt('model.channelPlaceholder')}
+                  emptyLabel={tt('model.noEditModels')}
+                  ariaLabel={tt('model.label')}
+                  disabled={submitting}
+                  onChange={choice => { setModelChannelId(choice.channelId); setModel(choice.model) }}
+                />
+              </label>
+            )) : null}
+            {isGeneration ? (
+              <div className={css.optionRow}>
+                <Pill active={smartRoute} onClick={toggleSmartRoute} className={css.optionPill}>{tt('smartRoute.toggle')}</Pill>
+              </div>
+            ) : null}
+            {isGeneration && smartRoute ? <span className={css.paramHint}>{tt('smartRoute.hint')}</span> : null}
             {isGeneration && activeQualityTiers.length > 0 ? (
               <div className={css.footerTier}>
                 <span className={css.paramLabel} title={tt('qualityTier.hint')}>{tt('params.qualityTier')}</span>
@@ -4790,7 +4855,7 @@ export function ImageGenPanel(props: {
                 {qualityTierPartial ? <span className={css.paramHint}>{tt('qualityTier.partial')}</span> : null}
               </div>
             ) : null}
-            {isGeneration ? <div className={css.compareControl}>
+            {isGeneration && !smartRoute ? <div className={css.compareControl}>
               <button
                 type="button"
                 className={css.compareTrigger}

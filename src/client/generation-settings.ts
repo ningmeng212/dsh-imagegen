@@ -12,7 +12,7 @@
  * when the embedded shell blocks storage).
  */
 
-import { ALL_IMAGE_RATIOS, NATIVE_QUALITY_TIERS, describeModel, nativeQualityTiersFor, normalizeNativeQualityTier, type NativeQualityTier } from '../model-catalog.ts'
+import { ALL_IMAGE_RATIOS, BASE_IMAGE_RATIOS, NATIVE_QUALITY_TIERS, describeModel, imageRatiosFor, nativeQualityTiersFor, normalizeNativeQualityTier, type NativeQualityTier } from '../model-catalog.ts'
 
 /** Aspect-ratio vocabulary, in display order (auto = let the model decide). */
 export const GENERATION_SIZES = ['auto', ...ALL_IMAGE_RATIOS] as const
@@ -25,6 +25,22 @@ export type GenerationQuality = typeof GENERATION_QUALITIES[number]
  *  model documents it; the rest keep the historical 1K/2K/4K options. */
 export function qualityOptionsFor(models: readonly string[]): readonly GenerationQuality[] {
   const supports8k = models.length > 0 && models.every(model => describeModel(model).qualityTiers.includes('8K'))
+  return GENERATION_QUALITIES.filter(option => option !== '8k' || supports8k)
+}
+
+/** Size choices for smart routing: any ratio at least one candidate model
+ *  supports. The host filters candidates by the chosen ratio, so this union
+ *  never sends a ratio the routed model cannot render. */
+export function smartSizesFor(models: readonly string[]): readonly string[] {
+  const ratios = models.length === 0 ? BASE_IMAGE_RATIOS : models.flatMap(model => imageRatiosFor(model))
+  const allowed = new Set(ratios)
+  return GENERATION_SIZES.filter(option => option === 'auto' || allowed.has(option))
+}
+
+/** Resolution choices for smart routing; 8K appears when at least one
+ *  candidate supports it. The host only routes to a model that does. */
+export function smartQualityOptionsFor(models: readonly string[]): readonly GenerationQuality[] {
+  const supports8k = models.some(model => describeModel(model).qualityTiers.includes('8K'))
   return GENERATION_QUALITIES.filter(option => option !== '8k' || supports8k)
 }
 
@@ -86,6 +102,8 @@ export interface GenerationSettings {
   channelId: string
   compareEnabled: boolean
   compareModels: string[]
+  /** Let the host pick a compatible connected model for each request. */
+  smartRoute: boolean
 }
 
 /** The selection a first-time visitor starts from. */
@@ -100,6 +118,7 @@ export function defaultGenerationSettings(): GenerationSettings {
     channelId: '',
     compareEnabled: false,
     compareModels: [],
+    smartRoute: false,
   }
 }
 
@@ -159,6 +178,7 @@ function sanitize(raw: unknown): GenerationSettings {
   if (typeof record.model === 'string') settings.model = record.model.trim()
   if (typeof record.channelId === 'string') settings.channelId = record.channelId
   if (typeof record.compareEnabled === 'boolean') settings.compareEnabled = record.compareEnabled
+  if (typeof record.smartRoute === 'boolean') settings.smartRoute = record.smartRoute
   if (Array.isArray(record.compareModels)) {
     settings.compareModels = [...new Set(record.compareModels
       .filter((key): key is string => typeof key === 'string' && compareChoice(key) !== undefined))]

@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.36.0'
+export const PLUGIN_VERSION = '1.37.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -1334,6 +1334,12 @@ export interface ProductSetDraft {
 export interface GenerateRequest extends EcommerceTaskMeta, IterationMeta {
   /** Text-to-image or image-to-image; channel configuration controls the endpoint. */
   mode: GenerateMode
+  /**
+   * Let the host pick a connected channel/model that satisfies this request.
+   * The resolved task/record carries the concrete `model` and `channelId`
+   * instead, so retries and history stay deterministic.
+   */
+  autoRoute?: boolean
   /** Folder the new history task lands in; omitted for the uncategorized list. */
   categoryId?: string
   /**
