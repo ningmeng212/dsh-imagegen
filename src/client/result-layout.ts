@@ -28,6 +28,9 @@ const CARD_META_HEIGHT = 36
 /** A picture at least this wide counts as landscape. */
 const WIDE_ASPECT = 1.2
 
+/** At or below this sheet width the result board uses a two-column phone layout. */
+export const NARROW_SHEET_WIDTH = 560
+
 export interface ResultLayoutInput {
   /** Number of cards on the board. */
   count: number
@@ -70,6 +73,13 @@ export function planResultLayout(input: ResultLayoutInput): ResultLayout {
   const width = Math.max(0, input.width ?? 0)
   const height = Math.max(0, input.height ?? 0)
   const gap = input.gap ?? RESULT_GAP
+
+  // Phone-sized result boards stay two-up regardless of portrait aspect. The
+  // regular column search would drop to one very tall card per row and make
+  // the user scroll through a single column to compare a batch.
+  if (width > 0 && width <= NARROW_SHEET_WIDTH) {
+    return { rows: chunkRows(count, 2), scroll: count > 2 }
+  }
 
   // A fixed table is safest before every card has a measured shape. Dynamic
   // columns can otherwise turn pending cards into one collapsed strip.
@@ -140,4 +150,3 @@ function chunkRows(count: number, columns: number): number[][] {
 function normalizeAspect(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 1
 }
-

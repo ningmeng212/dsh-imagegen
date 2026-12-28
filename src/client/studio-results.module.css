@@ -162,9 +162,20 @@
   min-height: 220px;
 }
 
+/* Phone-sized boards keep two cards per row, including short landscape pairs
+   that the regular container query would otherwise stack into one column. */
+.grid[data-compact] > .row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.grid[data-compact][data-scroll] > .row {
+  min-height: 0;
+}
+
 /* Widen both images in a narrow column when there is room to stack them. */
 @container result-sheet (max-width: 420px) and (min-height: 300px) {
-  .grid[data-landscape-pair] > .row {
+  .grid[data-landscape-pair]:not([data-compact]) > .row {
     flex-direction: column;
   }
 }

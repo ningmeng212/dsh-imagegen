@@ -103,3 +103,21 @@ test('pending four-card boards keep the fixed grid in a narrow panel', () => {
   assert.deepEqual(planResultLayout({ count: 4, aspects: pending, width: 300 }).rows, [[0, 1], [2, 3]])
   assert.deepEqual(planResultLayout({ count: 3, aspects: [undefined, undefined, undefined], width: 300 }).rows, [[0, 1], [2]])
 })
+
+test('phone-width result boards stay in two columns and scroll for larger batches', () => {
+  const portrait = 1199 / 1312
+  const four = planResultLayout({ count: 4, aspects: [portrait, portrait, portrait, portrait], width: 340, height: 520 })
+  assert.deepEqual(four.rows, [[0, 1], [2, 3]], 'four phone results form a 2x2 board')
+  assert.equal(four.scroll, true, 'a two-row phone board can scroll to reach every result')
+
+  const five = planResultLayout({ count: 5, aspects: [portrait, portrait, portrait, portrait, portrait], width: 340, height: 520 })
+  assert.deepEqual(five.rows, [[0, 1], [2, 3], [4]], 'five phone results keep two columns')
+  assert.equal(five.scroll, true)
+
+  const pair = planResultLayout({ count: 2, aspects: [portrait, portrait], width: 340 })
+  assert.deepEqual(pair.rows, [[0, 1]], 'a pair also compares side by side on a phone')
+  assert.equal(pair.scroll, false)
+
+  const wide = planResultLayout({ count: 4, aspects: [portrait, portrait, portrait, portrait], width: 1000 })
+  assert.deepEqual(wide.rows, [[0, 1, 2, 3]], 'desktop measured columns are unchanged')
+})

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const panelCss = await fs.readFile(path.join(root, 'src/client/panel.module.css'), 'utf8')
 const navCss = await fs.readFile(path.join(root, 'src/client/GooeyNav.module.css'), 'utf8')
+const resultCss = await fs.readFile(path.join(root, 'src/client/studio-results.module.css'), 'utf8')
 
 function section(css, start, end) {
   const from = css.indexOf(start)
@@ -50,4 +51,10 @@ test('short landscape and narrow screens stack config and results and let the st
 test('the workspace tab bar scrolls horizontally on the wider phone-landscape breakpoint', () => {
   assert.match(navCss, /@media \(max-width: 900px\)\s*\{[^}]*overflow-x:\s*auto/)
   assert.doesNotMatch(navCss, /@media \(max-width: 760px\)\s*\{[^}]*overflow-x:\s*auto/)
+})
+
+test('phone result boards stay two columns instead of stacking landscape pairs', () => {
+  assert.match(resultCss, /\.grid\[data-compact\]\s*>\s*\.row\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(resultCss, /\.grid\[data-compact\]\[data-scroll\]\s*>\s*\.row\s*\{[^}]*min-height:\s*0/)
+  assert.match(resultCss, /\.grid\[data-landscape-pair\]:not\(\[data-compact\]\)\s*>\s*\.row/)
 })

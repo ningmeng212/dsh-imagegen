@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type Key, type ReactNode } from 'react'
 import type { GeneratedImage } from '../protocol.ts'
-import { canUseDynamicLayout, planResultLayout } from './result-layout.ts'
+import { canUseDynamicLayout, NARROW_SHEET_WIDTH, planResultLayout } from './result-layout.ts'
 import css from './studio-results.module.css'
 
 export interface ResultImageSize {
@@ -35,7 +35,8 @@ export function ResultSheet({ items, renderCard }: {
   const aspects = sizes.map(size => size === undefined ? undefined : size.width / size.height)
   const layout = planResultLayout({ count: items.length, aspects, width: sheetWidth, height: sheetHeight })
   const { rows, scroll } = layout
-  const dynamic = canUseDynamicLayout({ count: items.length, aspects, width: sheetWidth })
+  const compact = sheetWidth > 0 && sheetWidth <= NARROW_SHEET_WIDTH && items.length > 1
+  const dynamic = compact || canUseDynamicLayout({ count: items.length, aspects, width: sheetWidth })
   const landscapePair = items.length === 2 && sizes.every(size => size !== undefined && size.width > size.height)
 
   useEffect(() => {
@@ -57,6 +58,7 @@ export function ResultSheet({ items, renderCard }: {
     className={css.grid}
     data-count={items.length <= 4 ? String(items.length) : 'many'}
     data-result-preview-grid="" data-dynamic={dynamic ? '' : undefined}
+    data-compact={compact ? '' : undefined}
     data-rows={rows.length}
     data-scroll={scroll ? '' : undefined}
     data-landscape-pair={landscapePair ? '' : undefined}
@@ -87,4 +89,3 @@ export function ResultSheet({ items, renderCard }: {
     ))}
   </div>
 }
-
