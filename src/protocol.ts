@@ -238,6 +238,33 @@ export const STORAGE_API = {
   test: '/api/dsh-imagegen/storage/test',
 } as const
 
+/** Read-only import of the legacy shanliuling/dsh-image-gen gallery mirror. */
+export const LEGACY_IMPORT_API = '/api/dsh-imagegen/legacy-import' as const
+
+/** Counts shown before the user confirms a legacy import. */
+export interface LegacyImportPreview {
+  sourceDir: string
+  available: boolean
+  scanned: number
+  candidates: number
+  importable: number
+  alreadyImported: number
+  skippedInvalid: number
+  skippedDeleted: number
+  attachmentsAvailable: boolean
+}
+
+/** Counts returned after a legacy import run. */
+export interface LegacyImportResult {
+  imported: number
+  failed: number
+  alreadyImported: number
+  skippedInvalid: number
+  skippedDeleted: number
+  addedToGallery: number
+  errors: string[]
+}
+
 export const SHARE_API = {
   upload: '/api/dsh-imagegen/share/upload',
   test: '/api/dsh-imagegen/share/test',

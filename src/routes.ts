@@ -41,6 +41,7 @@ import { listRecipes, removeRecipe, saveRecipe } from './recipe-store.ts'
 import { RecipeValidationError } from './recipe.ts'
 import { computeStorageUsage } from './storage-usage.ts'
 import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
+import { legacyImportPreview, runLegacyImport, scanLegacyGallery } from './legacy-import.ts'
 import { downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
 import { openFolderInFileManager } from './open-folder.ts'
 import type { ImageRecipeInput } from './protocol.ts'
@@ -48,7 +49,7 @@ import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -2645,6 +2646,45 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, usage: await computeStorageUsage() })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'storage-usage-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // --------------------------- legacy shanliuling/dsh-image-gen import
+    {
+      kind: 'exact',
+      path: LEGACY_IMPORT_API,
+      handler: async (req, res) => {
+        const method = req.method === 'GET' ? 'GET' : 'POST'
+        if (!guard(req, res, method)) return
+        try {
+          const scan = await scanLegacyGallery()
+          const existingIds = new Set((await history.list()).map(entry => entry.id))
+          if (method === 'GET') {
+            writeJson(res, 200, {
+              ok: true,
+              preview: legacyImportPreview(scan, existingIds, deps.attachments !== undefined),
+            })
+            return
+          }
+          const attachments = deps.attachments
+          if (attachments === undefined) {
+            writeJson(res, 200, {
+              ok: false,
+              code: 'attachments-unavailable',
+              message: 'Host attachment service is unavailable; cannot read legacy image bytes.',
+            })
+            return
+          }
+          const result = await runLegacyImport({
+            scan,
+            existingIds,
+            readImage: ref => attachments.readImage(ref),
+            appendGallery: (entry, placement) => gallery.append(entry, placement),
+            appendHistory: entry => history.append(entry),
+          })
+          writeJson(res, 200, { ok: true, result })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'legacy-import-failed', message: messageOf(error) })
         }
       },
     },

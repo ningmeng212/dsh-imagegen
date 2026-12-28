@@ -29,6 +29,7 @@ import { useImageGenLanguageTick } from './use-language.ts'
 import { OPEN_IMAGE_GEN_CONFIG_EVENT, takeImageGenConfigSection } from './config-entry.tsx'
 import { Select, type SelectOption } from './Select.tsx'
 import { StorageUsagePanel } from './StorageUsagePanel.tsx'
+import { LegacyImportPanel } from './LegacyImportPanel.tsx'
 import { dockCommitBar } from './commit-bar.ts'
 import css from './settings-card.module.css'
 
@@ -1538,6 +1539,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
         onReset={() => { props.resetField('sidebarTakeover') }}
       />
       <StorageUsagePanel api={storageUsageApi} />
+      <LegacyImportPanel api={storageUsageApi} />
       </SettingsGroup>
       <div className={css.footer} ref={commitBarRef}>
         <span className={css.footerStatus} data-state={state.dirty ? 'dirty' : 'saved'} role="status">
