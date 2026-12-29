@@ -1458,6 +1458,7 @@ export function ImageGenPanel(props: {
   const configAsideRef = useRef<HTMLElement>(null)
   const currentSessionId = useCurrentSessionId(selection)
   const sidebarHistoryHost = useSidebarHistoryHost()
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
   const editModelGroups: ImageModelGroup[] = modelGroups.map(group => {
     const channel = config?.channels?.find(candidate => candidate.id === group.id)
     return {
@@ -4885,6 +4886,13 @@ export function ImageGenPanel(props: {
                   onClick={() => { setHelpCenterOpen(true) }}>
                   {tt('helpCenter.button')}
                 </button>
+                {sidebarHistoryHost === null ? (
+                  <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-history-drawer-open=""
+                    title={tt('mobileSidebar.open')}
+                    onClick={() => { setHistoryDrawerOpen(true) }}>
+                    {tt('mobileSidebar.open')}
+                  </button>
+                ) : null}
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-trash-open=""
                   title={tt('trash.open')}
                   onClick={() => { setTrashOpen(true) }}>
@@ -5564,6 +5572,18 @@ export function ImageGenPanel(props: {
       {sidebarHistoryHost !== null && historyPanel !== null
         ? createPortal(historyPanel, sidebarHistoryHost)
         : null}
+      {sidebarHistoryHost === null && historyDrawerOpen ? (
+        <div className={css.mobileSidebarBackdrop} data-history-drawer-backdrop="" onClick={() => { setHistoryDrawerOpen(false) }}>
+          <div className={css.mobileSidebarDrawer} data-history-drawer="" role="dialog" aria-modal="true" aria-label={tt('history.title')} onClick={event => { event.stopPropagation() }}>
+            <div className={css.mobileSidebarCloseRow}>
+              <button type="button" className={css.mobileSidebarClose} data-history-drawer-close="" onClick={() => { setHistoryDrawerOpen(false) }}>
+                {tt('mobileSidebar.close')}
+              </button>
+            </div>
+            {historyPanel}
+          </div>
+        </div>
+      ) : null}
 
       {/* ------------------------------------------------ template library */}
       {maskEditorOpen && editSource !== undefined ? <MaskEditor src={editSource} onClose={() => setMaskEditorOpen(false)} onApply={mask => { setEditMask(mask); setMaskEditorOpen(false) }} /> : null}
