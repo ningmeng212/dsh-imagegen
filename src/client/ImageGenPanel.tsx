@@ -36,6 +36,15 @@ import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { ECOMMERCE_PLATFORM_PRESETS, applyEcommercePlatformPreset, ecommercePlatformGuidance } from './ecommerce-platforms.ts'
+import {
+  buildEcommerceListingCsv,
+  buildEcommerceListingRows,
+  buildEcommerceManifest,
+  ecommerceComplianceWarnings,
+  ecommerceListingCsvFileName,
+  ecommerceManifestFileName,
+  type EcommerceComplianceWarning,
+} from './ecommerce-manifest.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
@@ -2622,35 +2631,51 @@ export function ImageGenPanel(props: {
     }
   }
 
-  /** Download a JSON manifest describing the whole product set (prompts,
-   *  slots and task outcomes) so results stay reproducible outside the panel. */
-  const exportEcommerceManifest = (): void => {
-    const manifest = {
-      project: {
-        id: ecommerceProjectId,
-        name: ecommerce.projectName || ecommerce.productName,
-        productName: ecommerce.productName,
-        category: ecommerce.category,
-        platform: ecommerce.platform,
-        language: ecommerce.language,
-        size: ecommerce.size,
-        promptInfo: ecommerce.promptInfo,
-      },
-      generatedAt: new Date().toISOString(),
-      images: ecommerceMergedItems.map(item => ({
-        slotKey: item.slotKey,
-        slotLabel: item.label,
-        status: item.status,
-        model: item.model,
-        prompt: item.prompt,
-        error: item.error,
-      })),
+  const formatEcommerceWarning = (warning: EcommerceComplianceWarning): string => {
+    switch (warning.code) {
+      case 'missing-product':
+        return tt('ecommerce.compliance.missingProduct')
+      case 'no-images':
+        return tt('ecommerce.compliance.noImages')
+      case 'platform-size':
+        return tt('ecommerce.compliance.platformSize', { actual: warning.actual, expected: warning.expected })
+      case 'image-ratio':
+        return tt('ecommerce.compliance.imageRatio', {
+          slot: warning.slotLabel,
+          index: warning.index,
+          expected: warning.expected,
+          actual: warning.actual,
+        })
     }
+  }
+  const ecommerceListingDraft = {
+    ...ecommerce,
+    projectId: ecommerceProjectId ?? ecommerce.projectId,
+  }
+
+  /** Download a JSON manifest describing the whole product set (prompts,
+   *  slots, task outcomes and compliance warnings) for reproducible hand-off. */
+  const exportEcommerceManifest = (): void => {
+    const rows = buildEcommerceListingRows(ecommerceListingDraft, ecommerceMergedItems, formatEcommerceWarning)
+    const manifest = buildEcommerceManifest(ecommerceListingDraft, ecommerceMergedItems, rows)
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `dsh-product-set-${(ecommerce.projectName || ecommerce.productName || 'set').replace(/[^\w-]+/g, '-')}.json`
+    anchor.download = ecommerceManifestFileName(ecommerceListingDraft)
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  /** Download a CSV listing sheet (UTF-8 BOM) for bulk listing / review. */
+  const exportEcommerceListingCsv = (): void => {
+    const rows = buildEcommerceListingRows(ecommerceListingDraft, ecommerceMergedItems, formatEcommerceWarning)
+    const csv = buildEcommerceListingCsv(rows)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = ecommerceListingCsvFileName(ecommerceListingDraft)
     anchor.click()
     URL.revokeObjectURL(url)
   }
@@ -3818,6 +3843,7 @@ export function ImageGenPanel(props: {
   ]
   const ecommerceDoneCount = ecommerceMergedItems.filter(item => item.status === 'completed').length
   const ecommerceFailedCount = ecommerceMergedItems.filter(item => item.status === 'failed' || item.status === 'cancelled').length
+  const ecommerceListingWarnings = ecommerceComplianceWarnings(ecommerceListingDraft, ecommerceMergedItems)
   const ecommerceResultGroups = [...new Set(ecommerceMergedItems.map(item => item.label))]
     .filter(label => label !== '')
     .map(label => ({ label, items: ecommerceMergedItems.filter(item => item.label === label) }))
@@ -5421,9 +5447,15 @@ export function ImageGenPanel(props: {
                       {ecommerceFailedCount > 0 ? ` · ${tt('ecommerce.results.failed', { count: ecommerceFailedCount })}` : ''}
                     </span>
                   ) : null}
+                  {ecommerceMergedItems.length > 0 && ecommerceListingWarnings.length > 0 ? (
+                    <span className={css.ecommerceComplianceWarn} data-ecommerce-compliance="">
+                      {tt('ecommerce.results.compliance', { count: ecommerceListingWarnings.length })}
+                    </span>
+                  ) : null}
                   {ecommerceAnchor !== null ? <span data-ecommerce-anchor="">{tt('ecommerce.anchorPending')}</span> : null}
                 </div>
                 <div className={css.ecommerceResultsActions}>
+                  {ecommerceMergedItems.length > 0 ? <button type="button" className={css.galleryBulkButton} data-ecommerce-export-csv="" title={tt('ecommerce.results.exportCsvHint')} onClick={exportEcommerceListingCsv}>{tt('ecommerce.results.exportCsv')}</button> : null}
                   {ecommerceMergedItems.length > 0 ? <button type="button" className={css.galleryBulkButton} data-ecommerce-export="" onClick={exportEcommerceManifest}>{tt('ecommerce.results.export')}</button> : null}
                   <button type="button" className={css.galleryBulkButton} data-ecommerce-new="" onClick={newEcommerceProduct}>{tt('ecommerce.results.newProduct')}</button>
                 </div>

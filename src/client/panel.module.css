@@ -2546,6 +2546,10 @@ html[data-dsh-imagegen-sidebar-takeover] [data-dsh-imagegen-brand-empty][data-is
   color: var(--dsw-alias-label-secondary);
 }
 
+.ecommerceResultsHeader .ecommerceComplianceWarn {
+  color: #b45309;
+}
+
 .ecommerceResultsActions {
   display: flex;
   gap: 8px;
