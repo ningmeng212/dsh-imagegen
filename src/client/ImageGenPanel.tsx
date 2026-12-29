@@ -36,6 +36,7 @@ import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { CharacterCardDialog } from './CharacterCardDialog.tsx'
 import { appendCharacterPrompt } from './character-card.ts'
+import { DemoImagesDialog } from './DemoImagesDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { ECOMMERCE_PLATFORM_PRESETS, applyEcommercePlatformPreset, ecommercePlatformGuidance } from './ecommerce-platforms.ts'
 import {
@@ -1434,6 +1435,7 @@ export function ImageGenPanel(props: {
   const [complianceOpen, setComplianceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
   const [characterCardOpen, setCharacterCardOpen] = useState(false)
+  const [demoOpen, setDemoOpen] = useState(false)
   const [helpCenterOpen, setHelpCenterOpen] = useState(false)
   const [pipelineOpen, setPipelineOpen] = useState(false)
   const [portfolioOpen, setPortfolioOpen] = useState(false)
@@ -3808,6 +3810,7 @@ export function ImageGenPanel(props: {
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
     { id: 'open-character-cards', group: tt('commandPalette.group.open'), label: tt('characterCard.title'), keywords: 'character consistency reference card person', disabled: workspace !== 'normal', run: () => { setCharacterCardOpen(true) } },
+    { id: 'open-demo', group: tt('commandPalette.group.open'), label: tt('demo.title'), keywords: 'demo local preview sample no credit', disabled: workspace !== 'normal', run: () => { setDemoOpen(true) } },
     { id: 'open-pipeline', group: tt('commandPalette.group.open'), label: tt('pipeline.title'), keywords: 'pipeline workflow automation steps background watermark batch', disabled: workspace !== 'normal', run: () => { setPipelineOpen(true) } },
     { id: 'open-long-article', group: tt('commandPalette.group.open'), label: tt('longArticle.title'), keywords: 'article long text illustration sections blog', disabled: workspace !== 'normal', run: () => { setLongArticleOpen(true) } },
     { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
@@ -4983,6 +4986,11 @@ export function ImageGenPanel(props: {
                   onClick={() => { setLongArticleOpen(true) }}>
                   {tt('longArticle.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-demo-open=""
+                  title={tt('demo.openHint')}
+                  onClick={() => { setDemoOpen(true) }}>
+                  {tt('demo.button')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-help-center=""
                   title={tt('helpCenter.hint')}
                   onClick={() => { setHelpCenterOpen(true) }}>
@@ -6011,6 +6019,7 @@ export function ImageGenPanel(props: {
           onClose={() => { setCharacterCardOpen(false) }}
         />
       ) : null}
+      {demoOpen ? <DemoImagesDialog initialPrompt={prompt} size={size} count={count} onClose={() => { setDemoOpen(false) }} /> : null}
       {pipelineOpen ? (
         <PipelineDialog
           prompt={prompt}
