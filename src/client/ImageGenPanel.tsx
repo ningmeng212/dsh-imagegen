@@ -31,6 +31,7 @@ import { DataFolderDialog } from './DataFolderDialog.tsx'
 import { ComplianceDialog } from './ComplianceDialog.tsx'
 import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
+import { PipelineDialog } from './PipelineDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
@@ -1416,6 +1417,7 @@ export function ImageGenPanel(props: {
   const [complianceOpen, setComplianceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
   const [helpCenterOpen, setHelpCenterOpen] = useState(false)
+  const [pipelineOpen, setPipelineOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
   useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setComplianceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
@@ -3769,6 +3771,7 @@ export function ImageGenPanel(props: {
     { id: 'open-diagnostics', group: tt('commandPalette.group.open'), label: tt('diagnostics.open'), keywords: 'diagnostics logs', run: () => { setDiagnosticsOpen(true) } },
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
+    { id: 'open-pipeline', group: tt('commandPalette.group.open'), label: tt('pipeline.title'), keywords: 'pipeline workflow automation steps background watermark batch', disabled: workspace !== 'normal', run: () => { setPipelineOpen(true) } },
     { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
     { id: 'toggle-privacy', group: tt('commandPalette.group.toggle'), label: `${tt('commandPalette.privacy')} · ${tt(privacyMode ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'privacy hide show', run: () => { setPrivacyMode(value => !value) } },
     { id: 'toggle-smart-route', group: tt('commandPalette.group.toggle'), label: `${tt('smartRoute.toggle')} · ${tt(smartRoute ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'smart route auto model', run: toggleSmartRoute },
@@ -4916,6 +4919,11 @@ export function ImageGenPanel(props: {
                   onClick={() => { setBrandKitOpen(true) }}>
                   {tt('brandKit.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-pipeline-open=""
+                  title={tt('pipeline.hint')}
+                  onClick={() => { setPipelineOpen(true) }}>
+                  {tt('pipeline.button')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-help-center=""
                   title={tt('helpCenter.hint')}
                   onClick={() => { setHelpCenterOpen(true) }}>
@@ -5919,6 +5927,24 @@ export function ImageGenPanel(props: {
       <DiagnosticsPanel api={api} open={diagnosticsOpen} onClose={() => { setDiagnosticsOpen(false) }} />
       {complianceOpen ? <ComplianceDialog prompt={prompt} onChange={setPrompt} onClose={() => { setComplianceOpen(false) }} /> : null}
       {brandKitOpen ? <BrandKitDialog onApply={kit => { setPrompt(current => appendBrandPrompt(current, kit)) }} onClose={() => { setBrandKitOpen(false) }} /> : null}
+      {pipelineOpen ? (
+        <PipelineDialog
+          prompt={prompt}
+          api={api}
+          request={{
+            mode: 'text',
+            model: smartRoute ? 'auto' : model,
+            ...(smartRoute ? { autoRoute: true } : {}),
+            ...(!smartRoute && modelChannelId !== '' ? { channelId: modelChannelId } : {}),
+            size,
+            quality,
+            ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+            n: count,
+            detail,
+          }}
+          onClose={() => { setPipelineOpen(false) }}
+        />
+      ) : null}
       {helpCenterOpen ? <HelpCenterDialog onClose={() => { setHelpCenterOpen(false) }} /> : null}
       {active ? <CommandPalette
         open={paletteOpen}
