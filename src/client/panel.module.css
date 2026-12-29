@@ -3478,6 +3478,8 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
   cursor: pointer;
 }
 .promptMatrixButton { margin-left: 0; }
+.voiceButton { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 30px; padding: 0 8px; margin-left: 0; }
+.voiceButton[data-listening] { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-2)); }
 
 .enhanceButton:hover:not(:disabled) {
   color: var(--dsw-alias-brand-primary);
