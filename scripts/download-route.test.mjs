@@ -35,6 +35,24 @@ async function invoke(item, options = {}) {
   return { status, body: JSON.parse(content) }
 }
 
+async function invokeRaw(item, options = {}) {
+  const chunks = options.body === undefined ? [] : [Buffer.isBuffer(options.body) ? options.body : Buffer.from(JSON.stringify(options.body))]
+  const request = Object.assign(Readable.from(chunks), {
+    headers: { host: 'localhost:3000', ...(options.headers ?? {}) },
+    socket: { remoteAddress: '127.0.0.1' },
+    method: options.method ?? 'GET',
+    url: options.url ?? item.path,
+  })
+  let status
+  let headers = {}
+  let content = Buffer.alloc(0)
+  await item.handler(request, {
+    writeHead(value, responseHeaders = {}) { status = value; headers = responseHeaders },
+    end(value) { if (value !== undefined) content = Buffer.isBuffer(value) ? value : Buffer.from(String(value)) },
+  })
+  return { status, headers, body: content }
+}
+
 test('download routes save bytes to the configured host directory', async () => {
   const capabilities = route('download/capabilities')
   const save = route('download/save')
@@ -83,4 +101,23 @@ test('data-folder route reports a missing file manager without crashing', async 
   } finally {
     process.env.PATH = previousPath
   }
+})
+
+test('data-folder list and file routes browse and download safely', async () => {
+  const images = path.join(root, 'dsh-imagegen', 'images')
+  await fs.mkdir(images, { recursive: true })
+  await fs.writeFile(path.join(images, 'sample.png'), Buffer.from([1, 2, 3, 4]))
+  const list = await invoke(route('data-folder/list'), { body: { folder: 'history' } })
+  assert.equal(list.body.ok, true)
+  assert.deepEqual(list.body.entries.map(entry => entry.name), ['sample.png'])
+  const file = route('data-folder/file')
+  const raw = await invokeRaw(file, { url: '/api/dsh-imagegen/data-folder/file?folder=history&path=sample.png' })
+  assert.equal(raw.status, 200)
+  assert.equal(raw.headers['content-type'], 'image/png')
+  assert.match(String(raw.headers['content-disposition']), /attachment; filename\*=UTF-8''sample\.png/)
+  assert.deepEqual([...raw.body], [1, 2, 3, 4])
+  const missing = await invokeRaw(file, { url: '/api/dsh-imagegen/data-folder/file?folder=history&path=missing.png' })
+  assert.equal(missing.status, 404)
+  const traversal = await invokeRaw(file, { url: '/api/dsh-imagegen/data-folder/file?folder=history&path=../escape.png' })
+  assert.equal(traversal.status, 400)
 })

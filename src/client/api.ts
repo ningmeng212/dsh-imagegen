@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
+import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type DataFolderId, type DataFolderListing, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import { STORAGE_AUDIT_API, STORAGE_CLEAN_API, type StorageAudit, type StorageCleanAction, type StorageCleanResult } from '../protocol.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
@@ -756,6 +756,23 @@ export class ImageGenApi {
     const response = await fetch(DATA_FOLDER_API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder }) })
     const body = await readEnvelope<{ ok: true; opened?: boolean; path: string; message?: string }>(response)
     return { opened: body.opened !== false, path: body.path, ...(body.message === undefined ? {} : { message: body.message }) }
+  }
+
+  /** List the data directory in-app when no OS file manager launcher is available. */
+  async dataFolderList(folder: DataFolderId, relativePath = ''): Promise<DataFolderListing> {
+    const response = await fetch(DATA_FOLDER_LIST_API, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ folder, path: relativePath }),
+    })
+    const body = await readEnvelope<{ ok: true } & DataFolderListing>(response)
+    return { path: body.path, relativePath: body.relativePath, entries: body.entries, truncated: body.truncated }
+  }
+
+  /** Download URL for one file inside a supported data folder. */
+  dataFolderFileUrl(folder: DataFolderId, relativePath: string): string {
+    const params = new URLSearchParams({ folder, path: relativePath })
+    return `${DATA_FOLDER_FILE_API}?${params.toString()}`
   }
 
   /** Probe the configured S3-compatible object storage with a small upload. */

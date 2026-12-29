@@ -27,6 +27,7 @@ import { createOutpaintAssets, type OutpaintRatio } from './outpaint.ts'
 import { RepairDialog } from './RepairDialog.tsx'
 import type { RepairPreset } from './repair.ts'
 import { removeBackgroundFromSrc } from './background-removal.ts'
+import { DataFolderDialog } from './DataFolderDialog.tsx'
 import { ComplianceDialog } from './ComplianceDialog.tsx'
 import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
@@ -62,7 +63,7 @@ import { PromptEditorDialog } from './PromptEditorDialog.tsx'
 import { ModelPicker, resolveModelChoice, type ModelPickerValue } from './ModelPicker.tsx'
 import { CompareDrawer } from './CompareDrawer.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
-import { HISTORY_CATEGORY_MAX_DEPTH, type DiagnosticEntry, type EcommerceRefRole, type GeneratedImage, type GenerateMode, type GenerateRequest, type GenerationTask, type GenerationTaskStatus, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryImageRef, type ImageRecipe, type ImageRecipeInput, type ProductSetDraft, type ProductSetSlot, type UpdateInfo } from '../protocol.ts'
+import { HISTORY_CATEGORY_MAX_DEPTH, type DataFolderId, type DiagnosticEntry, type EcommerceRefRole, type GeneratedImage, type GenerateMode, type GenerateRequest, type GenerationTask, type GenerationTaskStatus, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryImageRef, type ImageRecipe, type ImageRecipeInput, type ProductSetDraft, type ProductSetSlot, type UpdateInfo } from '../protocol.ts'
 import type { GalleryContents, GalleryFolder, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
 import { AGENT_IMAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-scope.ts'
@@ -882,6 +883,7 @@ export function ImageGenPanel(props: {
   const [statsOpen, setStatsOpen] = useState(false)
   const [costOpen, setCostOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
+  const [dataFolderView, setDataFolderView] = useState<{ folder: DataFolderId; path: string } | null>(null)
   const [notifyEnabled, setNotifyEnabled] = useState(readCompletionNotifyPreference)
   const channelKeySet = (config?.channels ?? []).some(channel => scope.getSecretSetSnapshot(`channelSecrets.${channel.id}`))
   const apiKeySet = (config?.channels ?? []).length > 0 ? channelKeySet : legacyKeySet
@@ -1832,9 +1834,16 @@ export function ImageGenPanel(props: {
       return
     }
     const permission = await requestCompletionNotifyPermission()
-    if (permission !== 'granted') {
-      setError(tt(permission === 'denied' ? 'notify.denied' : 'notify.unsupported'))
+    if (permission === 'denied') {
+      setError(tt('notify.denied'))
       return
+    }
+    if (permission !== 'granted') {
+      // No system Notification API (common in phone WebViews): fall back to
+      // an in-app toast when a tracked task completes.
+      setGalleryMessage(tt('notify.inAppFallback'))
+      if (galleryMessageTimer.current !== undefined) window.clearTimeout(galleryMessageTimer.current)
+      galleryMessageTimer.current = window.setTimeout(() => { setGalleryMessage(null) }, 3500)
     }
     writeCompletionNotifyPreference(true)
     setNotifyEnabled(true)
@@ -2029,7 +2038,7 @@ export function ImageGenPanel(props: {
               if (!disposed) syncHistory(entries)
             }).catch(() => {})
           }
-          if (notifyEnabled && completionNotifyPermission() === 'granted') {
+          if (notifyEnabled) {
             for (const task of next) {
               if (task.status !== 'completed' || task.result === undefined) continue
               if (notifiedTaskIdsRef.current.has(task.id)) continue
@@ -2048,7 +2057,14 @@ export function ImageGenPanel(props: {
               const body = count > 0
                 ? tt('notify.completedBody', { count, prompt })
                 : tt('notify.completedNoImage', { prompt })
-              showCompletionNotification(task.id, tt('notify.completedTitle'), body)
+              const title = tt('notify.completedTitle')
+              if (!showCompletionNotification(task.id, title, body)) {
+                // Phone WebViews usually expose no system Notification API.
+                // Keep the toggle useful with an in-app completion toast.
+                setGalleryMessage(`${title}: ${body}`)
+                if (galleryMessageTimer.current !== undefined) window.clearTimeout(galleryMessageTimer.current)
+                galleryMessageTimer.current = window.setTimeout(() => { setGalleryMessage(null) }, 5000)
+              }
             }
           }
         } catch {
@@ -3601,9 +3617,7 @@ export function ImageGenPanel(props: {
     try {
       const result = await api.openDataFolder(folder)
       if (!result.opened) {
-        setGalleryMessage(tt('dataFolder.unavailable', { path: result.path }))
-        if (galleryMessageTimer.current !== undefined) window.clearTimeout(galleryMessageTimer.current)
-        galleryMessageTimer.current = window.setTimeout(() => { setGalleryMessage(null) }, 5000)
+        setDataFolderView({ folder, path: result.path })
       }
     } catch (caught) {
       showGalleryMessage(tt('dataFolder.openFailed', { error: errorMessage(caught) }))
@@ -5611,6 +5625,7 @@ export function ImageGenPanel(props: {
         onApply={ratio => { void applyOutpaint(ratio) }} /> : null}
       {repairTarget !== null ? <RepairDialog src={srcOf(repairTarget.image)} onClose={() => { setRepairTarget(null) }}
         onApply={preset => { applyRepair(preset) }} /> : null}
+      {active && dataFolderView !== null ? <DataFolderDialog api={api} folder={dataFolderView.folder} path={dataFolderView.path} onClose={() => { setDataFolderView(null) }} /> : null}
       {watermarkTarget !== null ? <BrandWatermarkDialog src={srcOf(watermarkTarget.image)}
         onClose={() => { setWatermarkTarget(null) }}
         onApply={image => { openPreview([image], 0, watermarkTarget.source?.prompt) }} /> : null}

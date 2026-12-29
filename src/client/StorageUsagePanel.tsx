@@ -4,6 +4,7 @@ import type { ImageGenApi } from './api.ts'
 import { tt, errorMessage } from './helpers.ts'
 import type { StorageAudit, StorageCleanAction, StorageUsage, StorageUsageCategoryId } from '../protocol.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
+import { DataFolderDialog } from './DataFolderDialog.tsx'
 import css from './storage-usage.module.css'
 
 const CATEGORY_KEYS: Record<StorageUsageCategoryId, string> = {
@@ -36,6 +37,7 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
+  const [folderPath, setFolderPath] = useState<string | null>(null)
 
   const load = async (): Promise<void> => {
     setLoading(true)
@@ -67,7 +69,7 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
     setError(null)
     try {
       const result = await props.api.openDataFolder('root')
-      if (!result.opened) setError(tt('dataFolder.unavailable', { path: result.path }))
+      if (!result.opened) setFolderPath(result.path)
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -125,6 +127,7 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
         </div>
       </div>
       {error !== null ? <p className={css.error} role="alert">{error}</p> : null}
+      {folderPath !== null ? <DataFolderDialog api={props.api} folder="root" path={folderPath} onClose={() => { setFolderPath(null) }} /> : null}
       {usage === null && loading ? <p className={css.empty}>{tt('usage.loading')}</p> : null}
       {usage !== null ? (
         <>

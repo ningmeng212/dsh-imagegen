@@ -44,12 +44,13 @@ import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
 import { legacyImportPreview, runLegacyImport, scanLegacyGallery } from './legacy-import.ts'
 import { downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
 import { openFolderInFileManager } from './open-folder.ts'
+import { DataFolderError, isDataFolderId, listDataFolder, readDataFolderFile } from './data-folder.ts'
 import type { ImageRecipeInput } from './protocol.ts'
 import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, UPDATES_DISABLED_MESSAGE, UPDATES_ENABLED, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -2815,6 +2816,61 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         const result = await openFolderInFileManager(dir)
         writeJson(res, 200, { ok: true, opened: result.opened, path: dir, ...(result.message === undefined ? {} : { message: result.message }) })
+      },
+    },
+    {
+      kind: 'exact',
+      path: DATA_FOLDER_LIST_API,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const folder = body?.folder
+        if (!isDataFolderId(folder)) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'Unsupported data folder.' })
+          return
+        }
+        const relativePath = typeof body?.path === 'string' ? body.path : ''
+        try {
+          writeJson(res, 200, { ok: true, ...await listDataFolder(folder, relativePath) })
+        } catch (error) {
+          writeJson(res, 200, {
+            ok: false,
+            code: error instanceof DataFolderError ? error.code : 'data-folder-list-failed',
+            message: messageOf(error),
+          })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DATA_FOLDER_FILE_API,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        const folder = url.searchParams.get('folder')
+        if (!isDataFolderId(folder)) {
+          writeJson(res, 400, { ok: false, code: 'bad-request', message: 'Unsupported data folder.' })
+          return
+        }
+        try {
+          const file = await readDataFolderFile(folder, url.searchParams.get('path') ?? '')
+          res.writeHead(200, {
+            'content-type': file.mime,
+            'content-length': file.data.length,
+            'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`,
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+          })
+          res.end(file.data)
+        } catch (error) {
+          const status = error instanceof DataFolderError && error.code === 'too-large' ? 413 : error instanceof DataFolderError && error.code === 'invalid-path' ? 400 : 404
+          writeJson(res, status, {
+            ok: false,
+            code: error instanceof DataFolderError ? error.code : 'data-folder-file-failed',
+            message: messageOf(error),
+          })
+        }
       },
     },
     // ------------------------------------- downloads: save to phone storage

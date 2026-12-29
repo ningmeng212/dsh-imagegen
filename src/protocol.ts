@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.45.2'
+export const PLUGIN_VERSION = '1.46.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -200,6 +200,27 @@ export const TASK_API = {
 
 /** Reveal the host data directory (saved images) in the OS file manager. */
 export const DATA_FOLDER_API = '/api/dsh-imagegen/data-folder/open' as const
+
+/** In-app fallback for phones where no OS file manager launcher exists. */
+export const DATA_FOLDER_LIST_API = '/api/dsh-imagegen/data-folder/list' as const
+export const DATA_FOLDER_FILE_API = '/api/dsh-imagegen/data-folder/file' as const
+
+export type DataFolderId = 'root' | 'history' | 'gallery'
+
+export interface DataFolderEntry {
+  name: string
+  path: string
+  directory: boolean
+  size: number
+  modifiedAt: number
+}
+
+export interface DataFolderListing {
+  path: string
+  relativePath: string
+  entries: DataFolderEntry[]
+  truncated: boolean
+}
 
 /**
  * Host-side download saving for phone WebViews, where Blob downloads do not
