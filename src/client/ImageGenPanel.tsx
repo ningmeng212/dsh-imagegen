@@ -32,6 +32,7 @@ import { ComplianceDialog } from './ComplianceDialog.tsx'
 import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { PipelineDialog } from './PipelineDialog.tsx'
+import { DemoImagesDialog } from './DemoImagesDialog.tsx'
 import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
@@ -1433,6 +1434,7 @@ export function ImageGenPanel(props: {
   const [brandKitOpen, setBrandKitOpen] = useState(false)
   const [helpCenterOpen, setHelpCenterOpen] = useState(false)
   const [pipelineOpen, setPipelineOpen] = useState(false)
+  const [demoOpen, setDemoOpen] = useState(false)
   const [portfolioOpen, setPortfolioOpen] = useState(false)
   const [longArticleOpen, setLongArticleOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
@@ -3805,6 +3807,7 @@ export function ImageGenPanel(props: {
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
     { id: 'open-pipeline', group: tt('commandPalette.group.open'), label: tt('pipeline.title'), keywords: 'pipeline workflow automation steps background watermark batch', disabled: workspace !== 'normal', run: () => { setPipelineOpen(true) } },
+    { id: 'open-demo', group: tt('commandPalette.group.open'), label: tt('demo.title'), keywords: 'demo local preview sample no credit', disabled: workspace !== 'normal', run: () => { setDemoOpen(true) } },
     { id: 'open-long-article', group: tt('commandPalette.group.open'), label: tt('longArticle.title'), keywords: 'article long text illustration sections blog', disabled: workspace !== 'normal', run: () => { setLongArticleOpen(true) } },
     { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
     { id: 'toggle-privacy', group: tt('commandPalette.group.toggle'), label: `${tt('commandPalette.privacy')} · ${tt(privacyMode ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'privacy hide show', run: () => { setPrivacyMode(value => !value) } },
@@ -4979,6 +4982,11 @@ export function ImageGenPanel(props: {
                   onClick={() => { setLongArticleOpen(true) }}>
                   {tt('longArticle.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-demo-open=""
+                  title={tt('demo.openHint')}
+                  onClick={() => { setDemoOpen(true) }}>
+                  {tt('demo.button')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-help-center=""
                   title={tt('helpCenter.hint')}
                   onClick={() => { setHelpCenterOpen(true) }}>
@@ -5989,6 +5997,7 @@ export function ImageGenPanel(props: {
       <DiagnosticsPanel api={api} open={diagnosticsOpen} onClose={() => { setDiagnosticsOpen(false) }} />
       {complianceOpen ? <ComplianceDialog prompt={prompt} onChange={setPrompt} onClose={() => { setComplianceOpen(false) }} /> : null}
       {brandKitOpen ? <BrandKitDialog onApply={kit => { setPrompt(current => appendBrandPrompt(current, kit)) }} onClose={() => { setBrandKitOpen(false) }} /> : null}
+      {demoOpen ? <DemoImagesDialog initialPrompt={prompt} size={size} count={count} onClose={() => { setDemoOpen(false) }} /> : null}
       {pipelineOpen ? (
         <PipelineDialog
           prompt={prompt}
