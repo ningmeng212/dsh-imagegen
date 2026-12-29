@@ -18,6 +18,8 @@ import { pickImageMetadata } from './image-metadata.ts'
 import { imageDimensions } from './image-dimensions.ts'
 import { ImageShareError, MAX_SHARE_IMAGE_BYTES, SHARE_PROBE_IMAGE, uploadSharedImage } from './image-share.ts'
 import { SHARE_API } from './protocol.ts'
+import { WEBHOOK_API } from './protocol.ts'
+import { buildWebhookTestPayload, deliverWebhook } from './webhook.ts'
 import { isLoopbackRequest, remoteSettingsMutationAllowed, requestAccessRejection, type RemoteAccess, type RemoteAccessConnection } from './remote-access.ts'
 import type { UpstreamConfig } from './engine.ts'
 import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, polishPrompt, type PromptEndpoint, type PromptEndpointOverride } from './prompt-enhancer.ts'
@@ -1168,6 +1170,26 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             : 'generate-failed'
           writeJson(res, 200, { ok: false, code, message })
         }
+      },
+    },
+    // ------------------------------------------------ webhook settings probe
+    {
+      kind: 'exact',
+      path: WEBHOOK_API.test,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const view = deps.resolveChannels?.()
+        const url = typeof view?.webhookUrl === 'string' ? view.webhookUrl.trim() : ''
+        if (url === '') {
+          writeJson(res, 200, { ok: false, code: 'webhook-not-configured', message: '请先填写 Webhook 地址' })
+          return
+        }
+        const delivery = await deliverWebhook({ url, secret: view?.webhookSecret, payload: buildWebhookTestPayload() })
+        if (!delivery.ok) {
+          writeJson(res, 200, { ok: false, code: 'webhook-failed', message: delivery.error ?? 'Webhook 测试失败' })
+          return
+        }
+        writeJson(res, 200, { ok: true, delivery })
       },
     },
     // ------------------------------------------------ generation task queue

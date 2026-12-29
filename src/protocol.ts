@@ -198,6 +198,9 @@ export const TASK_API = {
   promote: '/api/dsh-imagegen/tasks/promote',
 } as const
 
+/** Outbound generation-completion webhook settings probe. */
+export const WEBHOOK_API = { test: '/api/dsh-imagegen/webhook/test' } as const
+
 /** Reveal the host data directory (saved images) in the OS file manager. */
 export const DATA_FOLDER_API = '/api/dsh-imagegen/data-folder/open' as const
 

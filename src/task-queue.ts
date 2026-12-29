@@ -45,11 +45,11 @@ export class GenerationTaskQueue {
   private limit: number
   // Plain fields assigned in the constructor body: parameter properties are
   // not expressible under Node's strip-only TS mode, which the unit tests use.
-  private readonly run: (request: GenerateRequest, signal: AbortSignal) => Promise<GenerateResult>
+  private readonly run: (request: GenerateRequest, signal: AbortSignal, taskId?: string) => Promise<GenerateResult>
   private readonly maxTerminalResultBytes: number
 
   constructor(
-    run: (request: GenerateRequest, signal: AbortSignal) => Promise<GenerateResult>,
+    run: (request: GenerateRequest, signal: AbortSignal, taskId?: string) => Promise<GenerateResult>,
     concurrency = 1,
     maxTerminalResultBytes = MAX_TERMINAL_RESULT_BYTES,
   ) {
@@ -192,7 +192,7 @@ export class GenerationTaskQueue {
     const controller = new AbortController()
     this.controllers.set(task.id, controller)
     try {
-      const result = await this.run(task.request, controller.signal)
+      const result = await this.run(task.request, controller.signal, task.id)
       if (!isCancelled(task)) {
         task.status = 'completed'
         task.result = result

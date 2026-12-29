@@ -22,7 +22,7 @@ import { ImageGenApi } from './api.ts'
 import type { ImageGenScope } from './settings-scope.ts'
 import { validImageExtraBody } from '../image-extra-body.ts'
 import { describeModel, isNanoBanana3 } from '../model-catalog.ts'
-import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
+import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenKey } from './locales.ts'
 import { tt, errorMessage, type TranslateValues } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
@@ -70,6 +70,10 @@ export interface ImageGenSettings {
   queueConcurrency?: number
   /** Reuse an identical completed generation from history instead of calling upstream again. */
   generationCache?: boolean
+  /** POST generation completion/failure events to an external URL. */
+  webhookEnabled?: boolean
+  webhookUrl?: string
+  webhookSecret?: string
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover?: boolean
   storageEnabled?: boolean
@@ -114,6 +118,9 @@ export interface ImageGenSettingsCardState extends CardShell {
   downloadTimeoutSeconds: CardFieldState
   queueConcurrency: CardFieldState
   generationCache: CardFieldState
+  webhookEnabled: CardFieldState
+  webhookUrl: CardFieldState
+  webhookSecret: CardFieldState
   sidebarTakeover: CardFieldState
   storageEnabled: CardFieldState
   storageEndpoint: CardFieldState
@@ -155,6 +162,8 @@ export interface ImageGenSettingsCardFace extends CardActions {
   secretSet: (field: string) => boolean
   /** Save staged edits, then upload a probe object to the configured store. */
   storageTest: () => Promise<StorageTestOutcome>
+  /** Save staged edits, then deliver one test webhook. */
+  webhookTest: () => Promise<StorageTestOutcome>
   shareTest: () => Promise<void>
   hooks: {
     /** Card snapshot bound by the renderer as useImageGenSettingsCard. */
@@ -181,6 +190,9 @@ export class ImageGenSettingsCardController {
       numberField('downloadTimeoutSeconds', { min: 10, max: 600 }),
       numberField('queueConcurrency', { min: 1, max: 8 }),
       booleanField('generationCache'),
+      booleanField('webhookEnabled'),
+      textField('webhookUrl'),
+      secretField('webhookSecret'),
       booleanField('sidebarTakeover'),
       booleanField('storageEnabled'),
       textField('storageEndpoint'),
@@ -224,6 +236,9 @@ export class ImageGenSettingsCardController {
       downloadTimeoutSeconds: this.form.field('downloadTimeoutSeconds'),
       queueConcurrency: this.form.field('queueConcurrency'),
       generationCache: this.form.field('generationCache'),
+      webhookEnabled: this.form.field('webhookEnabled'),
+      webhookUrl: this.form.field('webhookUrl'),
+      webhookSecret: this.form.field('webhookSecret'),
       sidebarTakeover: this.form.field('sidebarTakeover'),
       storageEnabled: this.form.field('storageEnabled'),
       storageEndpoint: this.form.field('storageEndpoint'),
@@ -277,6 +292,17 @@ export class ImageGenSettingsCardController {
         await this.form.save()
         if (this.form.shell().dirty) throw new Error('Could not save the ImgBB key')
         await new ImageGenApi().testImageSharing()
+      },
+      webhookTest: async () => {
+        await this.form.save()
+        try {
+          const response = await fetch(WEBHOOK_API.test, { method: 'POST' })
+          const body = await response.json() as { ok?: unknown; message?: unknown }
+          if (body.ok === true) return { ok: true }
+          return { ok: false, message: typeof body.message === 'string' ? body.message : `HTTP ${response.status}` }
+        } catch (error) {
+          return { ok: false, message: error instanceof Error ? error.message : String(error) }
+        }
       },
       ...this.form.actions(),
     }
@@ -452,6 +478,8 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
   const [shareTestResult, setShareTestResult] = useState<'ok' | 'failed' | null>(null)
   const [storageTesting, setStorageTesting] = useState(false)
   const [storageTestResult, setStorageTestResult] = useState<string | null>(null)
+  const [webhookTesting, setWebhookTesting] = useState(false)
+  const [webhookTestResult, setWebhookTestResult] = useState<string | null>(null)
   const [skillProbing, setSkillProbing] = useState(false)
   const [skillProbeResult, setSkillProbeResult] = useState<string | null>(null)
   const [subscriptionStatus, setSubscriptionStatus] = useState<SubscriptionStatusMap>(() => ({
@@ -809,6 +837,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
     }
   }
   const shareKeyStored = props.secretSet('shareImgBBKey')
+  const webhookSecretStored = props.secretSet('webhookSecret')
   const shareSummary = t(shareKeyStored ? 'settings.summaryEnabled' : 'settings.summaryNotConfigured')
   const storageSummary = state.storageEnabled.text === 'true' ? t('settings.summaryEnabled') : t('settings.summaryDisabled')
   const skillsSummary = state.skillsEnabled.text === 'false' ? t('settings.summaryDisabled') : t('settings.summaryEnabled')
@@ -1539,6 +1568,60 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
         onEdit={(text) => { props.edit('sidebarTakeover', text) }}
         onReset={() => { props.resetField('sidebarTakeover') }}
       />
+      <BooleanField
+        id="dsh-imagegen-settings-webhook-enabled"
+        label={t('settings.webhookEnabled')}
+        hint={t('settings.webhookEnabledHint')}
+        inheritLabel={t('settings.inherit')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.webhookEnabled}
+        onEdit={(text) => { props.edit('webhookEnabled', text) }}
+        onReset={() => { props.resetField('webhookEnabled') }}
+      />
+      <ValueField
+        id="dsh-imagegen-settings-webhook-url"
+        label={t('settings.webhookUrl')}
+        hint={t('settings.webhookUrlHint')}
+        placeholder="https://example.com/webhook"
+        {...fieldProps}
+        {...state.webhookUrl}
+        onEdit={(text) => { props.edit('webhookUrl', text) }}
+        onReset={() => { props.resetField('webhookUrl') }}
+      />
+      <ValueField
+        id="dsh-imagegen-settings-webhook-secret"
+        label={t('settings.webhookSecret')}
+        hint={t('settings.webhookSecretHint')}
+        placeholder="••••••••"
+        secret
+        {...fieldProps}
+        {...state.webhookSecret}
+        overridden={false}
+        canClear={webhookSecretStored}
+        clearLabel={t('settings.webhookClearSecret')}
+        onEdit={(text) => { props.edit('webhookSecret', text); setWebhookTestResult(null) }}
+        onClear={() => { props.resetField('webhookSecret'); setWebhookTestResult(null) }}
+        onReset={() => { props.resetField('webhookSecret') }}
+      />
+      <div className={css.modelSummary}>
+        <button
+          type="button"
+          className={css.addModel}
+          disabled={disabled || webhookTesting || state.webhookUrl.text.trim() === ''}
+          onClick={() => {
+            setWebhookTesting(true)
+            setWebhookTestResult(null)
+            void props.webhookTest().then(outcome => {
+              setWebhookTestResult(outcome.ok ? t('settings.webhookTestOk') : t('settings.webhookTestFailed', { error: outcome.message ?? 'error' }))
+            }).finally(() => { setWebhookTesting(false) })
+          }}
+        >
+          {t(webhookTesting ? 'settings.webhookTesting' : 'settings.webhookTest')}
+        </button>
+        {webhookTestResult !== null ? <p className={css.hint} role="status">{webhookTestResult}</p> : null}
+      </div>
       <StorageUsagePanel api={storageUsageApi} />
       <LegacyImportPanel api={storageUsageApi} />
       <BrandKitPanel />
