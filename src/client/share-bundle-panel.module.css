@@ -18,7 +18,40 @@
   font: inherit; font-size: 12px; cursor: pointer;
 }
 .button:disabled { opacity: .5; cursor: default; }
+.primaryButton {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; padding: 0 10px; border: 1px solid var(--dsw-alias-label-primary);
+  border-radius: 7px; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1);
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.primaryButton:disabled { opacity: .5; cursor: default; }
 .hiddenFile { display: none; }
 .counts { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.urlRow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.urlInput {
+  flex: 1 1 220px; min-width: 0; min-height: 30px; padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;
+  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 12px;
+}
+.urlInput:disabled { opacity: .6; }
+.preview {
+  display: grid; gap: 8px; padding: 10px;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.previewHead { display: flex; gap: 10px; align-items: flex-start; }
+.thumbnail { width: 88px; height: 88px; flex: none; object-fit: cover; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; }
+.previewBody { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.previewTitle { font-size: 12px; color: var(--dsw-alias-label-primary); }
+.previewMeta { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.strategyRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.strategyLabel { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.select {
+  min-height: 30px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 12px;
+}
+.previewActions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .error { margin: 0; padding: 7px 9px; border-radius: 7px; background: #fdecec; color: #8b1d1d; font-size: 12px; overflow-wrap: anywhere; }
 .notice { margin: 0; padding: 7px 9px; border-radius: 7px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
