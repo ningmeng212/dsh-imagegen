@@ -521,7 +521,7 @@ const configSchema = z.object({
     watermark: z.boolean().default(true),
     promptExtend: z.boolean().default(true),
     extraBody: z.dict(z.any()).default({}),
-    protocol: z.union([z.const('auto'), z.const('images'), z.const('chat-completions'), z.const('gemini'), z.const('sdwebui'), z.const('fal'), z.const('stability')]).default('auto'),
+    protocol: z.union([z.const('auto'), z.const('images'), z.const('chat-completions'), z.const('gemini'), z.const('sdwebui')]).default('auto'),
     auth: z.union([z.const('api-key'), z.const('subscription')]).default('api-key'),
     subscription: z.string().default(''),
     models: z.array(z.object({
@@ -727,9 +727,6 @@ function isReusablePromptChannel(channel: RuntimeChannel): boolean {
     && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'gemini'
     // Stable Diffusion WebUI has no chat completions endpoint.
     && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'sdwebui'
-    // Native image-only providers expose no chat/completions endpoint.
-    && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'fal'
-    && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'stability'
 }
 
 /**
@@ -764,7 +761,6 @@ export function resolvePromptEndpoint(value: EffectiveConfig, override?: PromptE
     if (requested.apiUrlFull === true) return { apiUrl: '', apiKey: '', model, origin: 'none', keySource: 'none', channelId: requested.id, channelName: requested.name, issue: 'full-url' }
     if (resolveChannelProtocol(requested.apiUrl, requested.protocol) === 'gemini') return { apiUrl: '', apiKey: '', model, origin: 'none', keySource: 'none', channelId: requested.id, channelName: requested.name, issue: 'gemini' }
     if (resolveChannelProtocol(requested.apiUrl, requested.protocol) === 'sdwebui') return { apiUrl: '', apiKey: '', model, origin: 'none', keySource: 'none', channelId: requested.id, channelName: requested.name, issue: 'sdwebui' }
-    if (['fal', 'stability'].includes(resolveChannelProtocol(requested.apiUrl, requested.protocol))) return { apiUrl: '', apiKey: '', model, origin: 'none', keySource: 'none', channelId: requested.id, channelName: requested.name, issue: 'native' }
     if (!isReusablePromptChannel(requested)) return { apiUrl: '', apiKey: '', model, origin: 'none', keySource: 'none', channelId: requested.id, channelName: requested.name, issue: 'missing' }
     return { apiUrl: requested.apiUrl, apiKey: requested.apiKey, model, origin: 'channel', keySource: 'channel', channelId: requested.id, channelName: requested.name }
   }

@@ -10,7 +10,7 @@ export interface PromptModelConfig {
 }
 
 /** Why a channel cannot back a chat request (absent when it can). */
-export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini' | 'sdwebui' | 'native'
+export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini' | 'sdwebui'
 
 /** Where the chat request's credential came from. */
 export type PromptKeySource = 'draft' | 'custom' | 'channel' | 'none'
