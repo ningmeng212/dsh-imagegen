@@ -72,7 +72,9 @@ test('mobile gallery toolbar actions stay compact below the folder title', () =>
 test('hosts without a shell sidebar get an in-panel history drawer', async () => {
   const panel = await fs.readFile(path.join(root, 'src/client/ImageGenPanel.tsx'), 'utf8')
   assert.match(panel, /data-history-drawer-open=""/)
-  assert.match(panel, /sidebarHistoryHost === null && historyDrawerOpen/)
+  assert.match(panel, /historyDrawerAvailable = sidebarHistoryHost === null \|\| narrowSidebarViewport/)
+  assert.match(panel, /sidebarHistoryHost !== null && !historyDrawerOpen && historyPanel !== null/)
+  assert.match(panel, /\{historyDrawerOpen \? \(/)
   assert.match(panel, /data-history-drawer=""/)
   assert.match(panel, /data-history-drawer-close=""/)
   assert.match(panel, /mobileSidebarBackdrop/)

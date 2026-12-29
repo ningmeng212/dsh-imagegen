@@ -383,6 +383,25 @@ function useSidebarHistoryHost(): HTMLDivElement | null {
   return host
 }
 
+/** Track the same narrow-layout breakpoint as the panel's mobile CSS. The
+ *  shell can keep a hidden sidebar host on phones, so host presence alone is
+ *  not enough to decide whether the in-panel drawer entry should be shown. */
+function useMobileSidebarViewport(): boolean {
+  const query = '(max-width: 900px), (orientation: landscape) and (max-height: 600px)'
+  const [narrow, setNarrow] = useState<boolean>(() => (
+    typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false
+  ))
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(query)
+    const sync = (): void => setNarrow(media.matches)
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+  return narrow
+}
+
 /** Fetch persisted history image refs and decode them back to in-memory
  *  GeneratedImage[] (base64), so the canvas/preview can reuse the same
  *  rendering path as a fresh generation. */
@@ -1458,6 +1477,8 @@ export function ImageGenPanel(props: {
   const configAsideRef = useRef<HTMLElement>(null)
   const currentSessionId = useCurrentSessionId(selection)
   const sidebarHistoryHost = useSidebarHistoryHost()
+  const narrowSidebarViewport = useMobileSidebarViewport()
+  const historyDrawerAvailable = sidebarHistoryHost === null || narrowSidebarViewport
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
   const editModelGroups: ImageModelGroup[] = modelGroups.map(group => {
     const channel = config?.channels?.find(candidate => candidate.id === group.id)
@@ -4886,7 +4907,7 @@ export function ImageGenPanel(props: {
                   onClick={() => { setHelpCenterOpen(true) }}>
                   {tt('helpCenter.button')}
                 </button>
-                {sidebarHistoryHost === null ? (
+                {historyDrawerAvailable ? (
                   <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-history-drawer-open=""
                     title={tt('mobileSidebar.open')}
                     onClick={() => { setHistoryDrawerOpen(true) }}>
@@ -5569,10 +5590,10 @@ export function ImageGenPanel(props: {
 
       </div>
 
-      {sidebarHistoryHost !== null && historyPanel !== null
+      {sidebarHistoryHost !== null && !historyDrawerOpen && historyPanel !== null
         ? createPortal(historyPanel, sidebarHistoryHost)
         : null}
-      {sidebarHistoryHost === null && historyDrawerOpen ? (
+      {historyDrawerOpen ? (
         <div className={css.mobileSidebarBackdrop} data-history-drawer-backdrop="" onClick={() => { setHistoryDrawerOpen(false) }}>
           <div className={css.mobileSidebarDrawer} data-history-drawer="" role="dialog" aria-modal="true" aria-label={tt('history.title')} onClick={event => { event.stopPropagation() }}>
             <div className={css.mobileSidebarCloseRow}>
