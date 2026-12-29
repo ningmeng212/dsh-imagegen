@@ -4914,11 +4914,6 @@ export function ImageGenPanel(props: {
                     {tt('mobileSidebar.open')}
                   </button>
                 ) : null}
-                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-trash-open=""
-                  title={tt('trash.open')}
-                  onClick={() => { setTrashOpen(true) }}>
-                  {tt('trash.open')}
-                </button>
                 <button
                   type="button"
                   className={css.enhanceButton}

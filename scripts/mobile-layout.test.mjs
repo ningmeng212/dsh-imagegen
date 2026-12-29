@@ -78,6 +78,8 @@ test('hosts without a shell sidebar get an in-panel history drawer', async () =>
   assert.match(panel, /data-history-drawer=""/)
   assert.match(panel, /data-history-drawer-close=""/)
   assert.match(panel, /mobileSidebarBackdrop/)
+  assert.doesNotMatch(panel, /data-trash-open=""/)
+  assert.match(panel, /data-history-trash=""/)
   assert.match(panelCss, /\.mobileSidebarBackdrop\s*\{[^}]*position:\s*fixed/)
   assert.match(panelCss, /\.mobileSidebarDrawer\s*>\s*\.history\s*\{[^}]*flex:\s*1/)
 })
