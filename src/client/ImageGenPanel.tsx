@@ -104,6 +104,7 @@ import { RecipeDialog } from './RecipeDialog.tsx'
 import { MAX_PROMPT_MATRIX_OUTPUTS } from './prompt-matrix.ts'
 import { summarizeDiagnostics, type DiagnosticsSelfCheck } from './diagnostics-summary.ts'
 import { buildHistoryRerunRequest, historyEntriesToRerun } from './history-rerun.ts'
+import { fullEcommerceProjectGroup, historyGroupHasVersions } from './ecommerce-history.ts'
 import { createZipStore } from '../zip-store.ts'
 import { completionNotifyPermission, readCompletionNotifyPreference, requestCompletionNotifyPermission, showCompletionNotification, writeCompletionNotifyPreference } from './notify.ts'
 import { ResultSheet } from './ResultSheet.tsx'
@@ -2849,7 +2850,7 @@ export function ImageGenPanel(props: {
     // Product sets rebuild their grouped results canvas instead of the
     // generic image workspace.
     if (entry.workflow === 'ecommerce' && entry.projectId !== undefined) {
-      await viewEcommerceProject(group, requestId)
+      await viewEcommerceProject(fullEcommerceProjectGroup(group, history), requestId)
       return
     }
     const liveRun = studioRunsRef.current[entry.mode]
@@ -3973,7 +3974,7 @@ export function ImageGenPanel(props: {
     const isComparison = group.models.length > 1
     const isActive = group.entries.some(item => item.id === viewingHistoryId)
     const imageCount = group.entries.reduce((total, item) => total + item.images.length, 0)
-    const hasVersions = group.entries.length > 1
+    const hasVersions = historyGroupHasVersions(group)
     const expanded = expandedHistoryGroups.has(group.key)
     const selected = selectedHistoryGroups.has(group.key)
     const displayTitle = entry.title?.trim() || entry.prompt
@@ -4062,6 +4063,18 @@ export function ImageGenPanel(props: {
           </form>
         )}
         {historySelectMode ? null : <span className={css.historyActions}>
+            {entry.workflow === 'ecommerce' && entry.projectId !== undefined ? (
+              <button
+                type="button"
+                className={css.historyIconAction}
+                data-history-view-set=""
+                title={tt('history.viewSet')}
+                aria-label={tt('history.viewSet')}
+                onClick={() => { void viewHistoryGroup(group) }}
+              >
+                <LayoutGrid size={14} aria-hidden="true" />
+              </button>
+            ) : null}
             {entry.images.length > 0 ? (
               <button
                 type="button"
