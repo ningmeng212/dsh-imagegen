@@ -310,6 +310,7 @@ function mimeOfPath(filePath: string): string {
   }
 }
 import { ImageGenerationRuntime, type ChannelsView, type RuntimeChannel } from './generation-runtime.ts'
+import { TaskQueueStore, taskQueueFilePath } from './task-queue-store.ts'
 import { recordPromptHistory } from './prompt-history-store.ts'
 import { registerAgentImageTools } from './agent-image-tools.ts'
 import { registerEditImageCommand } from './edit-image-command.ts'
@@ -928,7 +929,29 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
   // entry points; Agent tools wait for their task result by default and render
   // images in the tool result instead of injecting a synthetic user message.
   const subscriptions = new SubscriptionManager(ctx)
-  const runtime = new ImageGenerationRuntime(channelsView, undefined, subscriptions, { record: recordPromptHistory })
+  // Ensure the configured local storage root is active before restoring the
+  // durable queue, then re-enqueue active tasks saved before a host restart.
+  const initialConfig = resolve()
+  const taskQueueStore = new TaskQueueStore(() => taskQueueFilePath(imageDataRoot()))
+  const runtime = new ImageGenerationRuntime(
+    channelsView,
+    undefined,
+    subscriptions,
+    { record: recordPromptHistory },
+    (tasks, paused) => { taskQueueStore.save(tasks, paused) },
+  )
+  if (typeof initialConfig.queueConcurrency === 'number') runtime.queue.setConcurrency(initialConfig.queueConcurrency)
+  let restoredQueueRoot = imageDataRoot()
+  let restoredQueueCount = runtime.queue.restore(taskQueueStore.load())
+  // Settings may attach after the plugin boots; if no tasks were restored from
+  // the initial root, retry once the configured storage root becomes known.
+  const restoreQueueAfterRootChange = (): void => {
+    if (restoredQueueCount > 0) return
+    const root = imageDataRoot()
+    if (root === restoredQueueRoot) return
+    restoredQueueRoot = root
+    restoredQueueCount = runtime.queue.restore(taskQueueStore.load())
+  }
   const pendingConversationImages = new Map<string, ImageAttachmentRef>()
   const canvasPresence = new CanvasPresence()
 
@@ -1375,8 +1398,12 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
     setSource: (source) => {
       current = source
       sync()
+      restoreQueueAfterRootChange()
     },
-    onChange: sync,
+    onChange: () => {
+      sync()
+      restoreQueueAfterRootChange()
+    },
   })
 
   // Initial registration from the composition entry (covers deployments with

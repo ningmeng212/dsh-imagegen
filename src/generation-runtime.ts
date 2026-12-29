@@ -17,7 +17,7 @@ import { imageDimensions } from './image-dimensions.ts'
 import { vendorOf, type SubscriptionManager, type SubscriptionReferenceImage } from './subscription/manager.ts'
 import { appendHistory, findCachedGeneration } from './history-store.ts'
 import { ApiKeyPool, parseApiKeys } from './api-key-pool.ts'
-import { GenerationTaskQueue } from './task-queue.ts'
+import { GenerationTaskQueue, MAX_TERMINAL_RESULT_BYTES, type GenerationTaskPersistence } from './task-queue.ts'
 import { buildGenerationWebhookPayload, deliverWebhook } from './webhook.ts'
 import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, PromptVersionInput, SubscriptionProvider } from './protocol.ts'
 
@@ -62,10 +62,16 @@ export class ImageGenerationRuntime {
     private readonly history: HistorySink = { append: appendHistory },
     private readonly subscriptions?: SubscriptionManager,
     private readonly prompts?: PromptSink,
+    taskPersistence?: GenerationTaskPersistence,
   ) {
     // Every task runs in parallel up to this small host-wide limit; a
     // four-model comparison fits within it in a single wave.
-    this.queue = new GenerationTaskQueue((request, signal, taskId) => this.run(request, signal, taskId), 4)
+    this.queue = new GenerationTaskQueue(
+      (request, signal, taskId) => this.run(request, signal, taskId),
+      4,
+      MAX_TERMINAL_RESULT_BYTES,
+      taskPersistence,
+    )
   }
 
   async run(request: GenerateRequest, signal?: AbortSignal, taskId?: string): Promise<GenerateResult> {

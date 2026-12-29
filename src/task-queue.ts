@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { GenerateRequest, GenerateResult, GenerationTask, GenerationTaskSummary } from './protocol.ts'
 
 export type GenerationTaskListener = (task: GenerationTask) => void
+export type GenerationTaskPersistence = (tasks: readonly GenerationTask[], paused: boolean) => void
 
 /** Terminal tasks kept in memory with their full results. Older terminal
  *  tasks are dropped from the queue entirely: their images live in the
@@ -47,15 +48,18 @@ export class GenerationTaskQueue {
   // not expressible under Node's strip-only TS mode, which the unit tests use.
   private readonly run: (request: GenerateRequest, signal: AbortSignal, taskId?: string) => Promise<GenerateResult>
   private readonly maxTerminalResultBytes: number
+  private readonly persistence?: GenerationTaskPersistence
 
   constructor(
     run: (request: GenerateRequest, signal: AbortSignal, taskId?: string) => Promise<GenerateResult>,
     concurrency = 1,
     maxTerminalResultBytes = MAX_TERMINAL_RESULT_BYTES,
+    persistence?: GenerationTaskPersistence,
   ) {
     this.run = run
     this.limit = normalizeConcurrency(concurrency)
     this.maxTerminalResultBytes = Math.max(0, maxTerminalResultBytes)
+    this.persistence = persistence
   }
 
   /** Whether queued work is paused. Running tasks keep their upstream call. */
@@ -79,12 +83,14 @@ export class GenerationTaskQueue {
   /** Stop starting queued tasks; already-running requests continue. */
   pause(): void {
     this.paused = true
+    this.persist()
   }
 
   /** Resume queued tasks and fill available capacity immediately. */
   resume(): void {
     if (!this.paused) return
     this.paused = false
+    this.persist()
     this.drain()
   }
 
@@ -111,6 +117,7 @@ export class GenerationTaskQueue {
     if (index < 0 || this.tasks[index]!.status !== 'queued') return false
     const [task] = this.tasks.splice(index, 1)
     this.tasks.push(task!)
+    this.persist()
     return true
   }
 
@@ -133,6 +140,28 @@ export class GenerationTaskQueue {
   get(id: string): GenerationTask | undefined {
     const task = this.tasks.find(item => item.id === id)
     return task === undefined ? undefined : this.snapshot(task)
+  }
+
+  /**
+   * Restore queued/running tasks saved before a host restart. Restored tasks
+   * are treated as queued (no upstream connection survived), preserving their
+   * ids/order; a persisted paused flag prevents unexpected automatic starts.
+   */
+  restore(state: { paused: boolean; tasks: ReadonlyArray<{ id: string; request: GenerateRequest; createdAt: number }> }): number {
+    this.paused = state.paused
+    const known = new Set(this.tasks.map(task => task.id))
+    const incoming = state.tasks
+      .filter(task => !known.has(task.id))
+      .slice()
+      .sort((a, b) => a.createdAt - b.createdAt)
+    for (const task of incoming) {
+      this.tasks.push({ id: task.id, request: { ...task.request }, status: 'queued', createdAt: task.createdAt })
+      known.add(task.id)
+    }
+    this.tasks.sort((a, b) => b.createdAt - a.createdAt)
+    this.persist()
+    this.drain()
+    return incoming.length
   }
 
   /** Observe queue state changes. Listener failures never disrupt generation. */
@@ -260,6 +289,16 @@ export class GenerationTaskQueue {
       } catch {
         // Observers must not be able to interrupt the queue pump.
       }
+    }
+    this.persist()
+  }
+
+  private persist(): void {
+    if (this.persistence === undefined) return
+    try {
+      this.persistence(this.tasks, this.paused)
+    } catch {
+      // Persistence is best effort; a full disk must not stop generation.
     }
   }
 
