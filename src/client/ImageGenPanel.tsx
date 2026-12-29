@@ -32,6 +32,7 @@ import { ComplianceDialog } from './ComplianceDialog.tsx'
 import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { PipelineDialog } from './PipelineDialog.tsx'
+import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
@@ -1418,6 +1419,7 @@ export function ImageGenPanel(props: {
   const [brandKitOpen, setBrandKitOpen] = useState(false)
   const [helpCenterOpen, setHelpCenterOpen] = useState(false)
   const [pipelineOpen, setPipelineOpen] = useState(false)
+  const [portfolioOpen, setPortfolioOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
   useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setComplianceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
@@ -5252,6 +5254,7 @@ export function ImageGenPanel(props: {
                   <button type="button" className={css.galleryBulkButton} onClick={downloadGalleryImages}>{tt('gallery.downloadSelected')}</button>
                   <button type="button" className={css.galleryBulkButton} disabled={batchExportBusy} onClick={() => { void exportSelectedGalleryZip() }}>{batchExportBusy ? tt('export.working') : tt('gallery.exportZip')}</button>
                   <button type="button" className={css.galleryBulkButton} onClick={exportGalleryJson}>{tt('gallery.exportJson')}</button>
+                  <button type="button" className={css.galleryBulkButton} data-portfolio-export="" onClick={() => { setPortfolioOpen(true) }}>{tt('portfolio.button')}</button>
                   <button type="button" className={css.gallerySelectionClear} onClick={clearGallerySelection}>{tt('gallery.selectionClear')}</button>
                 </section>
               ) : null}
@@ -5943,6 +5946,12 @@ export function ImageGenPanel(props: {
             detail,
           }}
           onClose={() => { setPipelineOpen(false) }}
+        />
+      ) : null}
+      {portfolioOpen ? (
+        <PortfolioDialog
+          entries={gallery.filter(entry => selectedGalleryIds.has(entry.id))}
+          onClose={() => { setPortfolioOpen(false) }}
         />
       ) : null}
       {helpCenterOpen ? <HelpCenterDialog onClose={() => { setHelpCenterOpen(false) }} /> : null}
