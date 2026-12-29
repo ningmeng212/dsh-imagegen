@@ -35,6 +35,7 @@ import { PipelineDialog } from './PipelineDialog.tsx'
 import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { CharacterCardDialog } from './CharacterCardDialog.tsx'
+import { TemplateMarketDialog } from './TemplateMarketDialog.tsx'
 import { appendCharacterPrompt } from './character-card.ts'
 import { DemoImagesDialog } from './DemoImagesDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
@@ -1431,6 +1432,7 @@ export function ImageGenPanel(props: {
   const updateAreaRef = useRef<HTMLSpanElement>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [recipeOpen, setRecipeOpen] = useState(false)
+  const [templateMarketOpen, setTemplateMarketOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [complianceOpen, setComplianceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
@@ -1441,7 +1443,7 @@ export function ImageGenPanel(props: {
   const [portfolioOpen, setPortfolioOpen] = useState(false)
   const [longArticleOpen, setLongArticleOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setComplianceOpen(false) }, [workspace, tab])
+  useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setTemplateMarketOpen(false); setComplianceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
   const tasksRef = useRef<GenerationTask[]>([])
   const initialDataRequestedRef = useRef(false)
@@ -3801,6 +3803,7 @@ export function ImageGenPanel(props: {
     { id: 'workspace-ecommerce', group: tt('commandPalette.group.navigate'), label: tt('ecommerce.title'), keywords: 'ecommerce product set', run: () => { setWorkspace('ecommerce') } },
     { id: 'open-templates', group: tt('commandPalette.group.open'), label: tt('templates.title'), keywords: 'template prompt library', run: () => { setLibraryOpen(true) } },
     { id: 'open-recipes', group: tt('commandPalette.group.open'), label: tt('recipes.open'), keywords: 'recipe preset', run: () => { setRecipeOpen(true) } },
+    { id: 'open-template-market', group: tt('commandPalette.group.open'), label: tt('shareMarket.title'), keywords: 'template market preset recipe brand character', run: () => { setTemplateMarketOpen(true) } },
     { id: 'open-stats', group: tt('commandPalette.group.open'), label: tt('stats.title'), keywords: 'stats leaderboard statistics', disabled: !historyReady, run: () => { setStatsOpen(true) } },
     { id: 'open-usage', group: tt('commandPalette.group.open'), label: tt('usage.title'), keywords: 'cost usage billing', run: () => { setCostOpen(true) } },
     { id: 'open-trash', group: tt('commandPalette.group.open'), label: tt('trash.open'), keywords: 'trash deleted restore', run: () => { setTrashOpen(true) } },
@@ -5916,7 +5919,20 @@ export function ImageGenPanel(props: {
           api={api}
           draft={recipeDraft}
           onApply={applyRecipe}
+          onOpenMarket={() => { setTemplateMarketOpen(true) }}
           onClose={() => { setRecipeOpen(false) }}
+        />
+      ) : null}
+      {active && templateMarketOpen ? (
+        <TemplateMarketDialog
+          api={api}
+          onApply={(recipe, kit, notice) => {
+            setWorkspace('normal')
+            applyRecipe(recipe)
+            if (kit !== undefined) setPrompt(current => appendBrandPrompt(current, kit))
+            showGalleryMessage(notice)
+          }}
+          onClose={() => { setTemplateMarketOpen(false) }}
         />
       ) : null}
       {active && trashOpen ? <TrashDialog api={api} onClose={() => { setTrashOpen(false) }} onChanged={async () => {

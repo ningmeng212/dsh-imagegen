@@ -15,6 +15,8 @@ interface RecipeDialogProps {
   /** Current studio state, saved as a recipe when the user clicks save. */
   draft: ImageRecipeInput
   onApply: (recipe: ImageRecipe) => void
+  /** Open the curated template market from the recipe library. */
+  onOpenMarket?: () => void
   onClose: () => void
 }
 
@@ -137,7 +139,14 @@ export function RecipeDialog(props: RecipeDialogProps) {
             <h2 id={heading}>{tt('recipes.title')}</h2>
             <p className={css.hint}>{tt('recipes.hint')}</p>
           </div>
-          <button type="button" className={css.close} aria-label={tt('preview.close')} onClick={props.onClose}><X size={20} /></button>
+          <div className={css.topActions}>
+            {props.onOpenMarket === undefined ? null : (
+              <button type="button" className={css.secondary} onClick={() => { props.onClose(); props.onOpenMarket?.() }}>
+                {tt('shareMarket.title')}
+              </button>
+            )}
+            <button type="button" className={css.close} aria-label={tt('preview.close')} onClick={props.onClose}><X size={20} /></button>
+          </div>
         </div>
 
         <section className={css.section}>
