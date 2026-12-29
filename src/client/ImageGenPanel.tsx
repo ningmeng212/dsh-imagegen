@@ -35,6 +35,7 @@ import { PipelineDialog } from './PipelineDialog.tsx'
 import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
+import { ECOMMERCE_PLATFORM_PRESETS, applyEcommercePlatformPreset, ecommercePlatformGuidance } from './ecommerce-platforms.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
 import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
@@ -706,7 +707,9 @@ function ecommercePrompt(draft: ProductSetDraft, slot: ProductSetSlot, index = 0
   const distinct = slot.key === 'main'
     ? ''
     : '这不是商品主图的简单复刻：只复用参考图中的商品外观和身份，必须重新设计背景、机位、构图、道具和光效，不得输出与主图相同的白底正面居中画面。'
-  return `生成一张电商${slot.label}。视觉目标：${ecommerceVisualBrief(slot, index)}。${distinct}商品身份与一致性约束：${product}的外形、比例、颜色、材质、镜头模组、Logo 与核心结构必须与${refClause === '' ? '文字描述' : '参考图'}保持一致，只允许改变场景、视角、构图和光效，不得重新发明或替换商品。商品品类：${draft.category}；平台：${draft.platform}；语言：${language}。${refClause}商品信息与要求：${info}。整体要求：商品主体清晰、比例真实、光线自然、细节真实、适合电商发布。`
+  const guidance = ecommercePlatformGuidance(draft.platform)
+  const platformClause = guidance === '' ? '' : `平台规范：${guidance}。`
+  return `生成一张电商${slot.label}。视觉目标：${ecommerceVisualBrief(slot, index)}。${distinct}商品身份与一致性约束：${product}的外形、比例、颜色、材质、镜头模组、Logo 与核心结构必须与${refClause === '' ? '文字描述' : '参考图'}保持一致，只允许改变场景、视角、构图和光效，不得重新发明或替换商品。商品品类：${draft.category}；平台：${draft.platform}；语言：${language}。${platformClause}${refClause}商品信息与要求：${info}。整体要求：商品主体清晰、比例真实、光线自然、细节真实、适合电商发布。`
 }
 
 /** Effective prompt for one image of a slot: the per-image override written in
@@ -4735,7 +4738,9 @@ export function ImageGenPanel(props: {
                   <div className={css.ecommerceParamGrid}>
                     <label className={css.ecommerceField}>
                       <span className={css.ecommerceFieldLabel}>{tt('ecommerce.platformLabel')}</span>
-                      <Select value={ecommerce.platform} onChange={value => setEcommerce(previous => ({ ...previous, platform: value }))}><option>通用</option><option>淘宝 / 京东</option><option>Amazon</option></Select>
+                      <Select value={ecommerce.platform} onChange={value => setEcommerce(previous => applyEcommercePlatformPreset(previous, value))}>
+                        {ECOMMERCE_PLATFORM_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+                      </Select>
                     </label>
                     <label className={css.ecommerceField}>
                       <span className={css.ecommerceFieldLabel}>{tt('ecommerce.languageLabel')}</span>
@@ -4761,6 +4766,7 @@ export function ImageGenPanel(props: {
                       <Select value={ecommerce.size} onChange={value => setEcommerce(previous => ({ ...previous, size: value }))}>{SIZES.filter(size => size !== 'auto').map(size => <option key={size}>{size}</option>)}</Select>
                     </label>
                   </div>
+                  <p className={css.paramHint} data-ecommerce-platform-hint="">{tt('ecommerce.platformPresetHint')}</p>
                 </div>
                 <div className={css.ecommerceSection}>
                   <h3>{tt('ecommerce.setStructure')}<small className={css.ecommerceSectionHint}>{tt('ecommerce.multiSelect')}</small></h3>
