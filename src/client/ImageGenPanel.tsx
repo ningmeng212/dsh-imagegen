@@ -33,6 +33,7 @@ import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { PipelineDialog } from './PipelineDialog.tsx'
 import { PortfolioDialog } from './PortfolioDialog.tsx'
+import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
@@ -1420,6 +1421,7 @@ export function ImageGenPanel(props: {
   const [helpCenterOpen, setHelpCenterOpen] = useState(false)
   const [pipelineOpen, setPipelineOpen] = useState(false)
   const [portfolioOpen, setPortfolioOpen] = useState(false)
+  const [longArticleOpen, setLongArticleOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
   useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setComplianceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
@@ -3774,6 +3776,7 @@ export function ImageGenPanel(props: {
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
     { id: 'open-pipeline', group: tt('commandPalette.group.open'), label: tt('pipeline.title'), keywords: 'pipeline workflow automation steps background watermark batch', disabled: workspace !== 'normal', run: () => { setPipelineOpen(true) } },
+    { id: 'open-long-article', group: tt('commandPalette.group.open'), label: tt('longArticle.title'), keywords: 'article long text illustration sections blog', disabled: workspace !== 'normal', run: () => { setLongArticleOpen(true) } },
     { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
     { id: 'toggle-privacy', group: tt('commandPalette.group.toggle'), label: `${tt('commandPalette.privacy')} · ${tt(privacyMode ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'privacy hide show', run: () => { setPrivacyMode(value => !value) } },
     { id: 'toggle-smart-route', group: tt('commandPalette.group.toggle'), label: `${tt('smartRoute.toggle')} · ${tt(smartRoute ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'smart route auto model', run: toggleSmartRoute },
@@ -4926,6 +4929,11 @@ export function ImageGenPanel(props: {
                   onClick={() => { setPipelineOpen(true) }}>
                   {tt('pipeline.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-long-article-open=""
+                  title={tt('longArticle.hint', { max: 12 })}
+                  onClick={() => { setLongArticleOpen(true) }}>
+                  {tt('longArticle.button')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-help-center=""
                   title={tt('helpCenter.hint')}
                   onClick={() => { setHelpCenterOpen(true) }}>
@@ -5952,6 +5960,23 @@ export function ImageGenPanel(props: {
         <PortfolioDialog
           entries={gallery.filter(entry => selectedGalleryIds.has(entry.id))}
           onClose={() => { setPortfolioOpen(false) }}
+        />
+      ) : null}
+      {longArticleOpen ? (
+        <LongArticleDialog
+          api={api}
+          request={{
+            mode: 'text',
+            model: smartRoute ? 'auto' : model,
+            ...(smartRoute ? { autoRoute: true } : {}),
+            ...(!smartRoute && modelChannelId !== '' ? { channelId: modelChannelId } : {}),
+            size,
+            quality,
+            ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+            n: count,
+            detail,
+          }}
+          onClose={() => { setLongArticleOpen(false) }}
         />
       ) : null}
       {helpCenterOpen ? <HelpCenterDialog onClose={() => { setHelpCenterOpen(false) }} /> : null}
