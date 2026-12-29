@@ -4885,6 +4885,11 @@ export function ImageGenPanel(props: {
                   onClick={() => { setHelpCenterOpen(true) }}>
                   {tt('helpCenter.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-trash-open=""
+                  title={tt('trash.open')}
+                  onClick={() => { setTrashOpen(true) }}>
+                  {tt('trash.open')}
+                </button>
                 <button
                   type="button"
                   className={css.enhanceButton}
