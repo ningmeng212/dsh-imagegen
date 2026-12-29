@@ -36,8 +36,9 @@ import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
+import { appendVoiceTranscript, classifyVoiceError, createVoiceRecognition, voiceInputSupported, voiceRecognitionLanguage, voiceTranscriptFromEvent, type VoiceRecognitionLike } from './voice-input.ts'
 import { createPortal } from 'react-dom'
-import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, Mic, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Button, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -46,7 +47,7 @@ import type { SessionSelection } from './session-selection.ts'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ImageGenApi } from './api.ts'
 import { ImageGenApiError, TASK_ACTIVITY_EVENT } from './api.ts'
-import { errorMessage, tt } from './helpers.ts'
+import { activeImageGenLanguage, errorMessage, tt } from './helpers.ts'
 import { sidebarModeOf } from './sidebar-mode.ts'
 import { renderMarkdown } from './markdown.tsx'
 import { openImageGenConfig } from './config-entry.tsx'
@@ -1016,6 +1017,15 @@ export function ImageGenPanel(props: {
   }
   const [prompt, setPrompt] = useState('')
   const promptInput = useRef<HTMLTextAreaElement>(null)
+  const [voiceListening, setVoiceListening] = useState(false)
+  const voiceRecognitionRef = useRef<VoiceRecognitionLike | null>(null)
+  const voiceBaseRef = useRef('')
+  const voiceSupported = voiceInputSupported()
+  useEffect(() => () => {
+    const recognition = voiceRecognitionRef.current
+    voiceRecognitionRef.current = null
+    recognition?.abort()
+  }, [])
   /** The full-window prompt editor: the composer column is too narrow to read a
    *  long prompt, and growing the box vertically never fixes that. */
   const [promptEditorOpen, setPromptEditorOpen] = useState(false)
@@ -1241,6 +1251,45 @@ export function ImageGenPanel(props: {
   const [modeErrors, setModeErrors] = useState<Record<GenerateMode, string | null>>({ text: null, edit: null })
   const error = modeErrors[generationMode]
   const setError = (next: string | null): void => { setModeErrors(previous => ({ ...previous, [generationMode]: next })) }
+  const toggleVoiceInput = (): void => {
+    if (voiceListening) {
+      voiceRecognitionRef.current?.stop()
+      return
+    }
+    const recognition = createVoiceRecognition()
+    if (recognition === null) {
+      setError(tt('voice.unsupported'))
+      return
+    }
+    voiceBaseRef.current = prompt
+    recognition.lang = voiceRecognitionLanguage(activeImageGenLanguage())
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.onstart = () => { setVoiceListening(true); setError(null) }
+    recognition.onresult = (event) => {
+      setPrompt(appendVoiceTranscript(voiceBaseRef.current, voiceTranscriptFromEvent(event.results)))
+    }
+    recognition.onerror = (event) => {
+      const kind = classifyVoiceError(event.error)
+      setVoiceListening(false)
+      voiceRecognitionRef.current = null
+      if (kind === 'aborted') return
+      const key = kind === 'denied' ? 'voice.denied' : kind === 'no-speech' ? 'voice.noSpeech' : kind === 'network' ? 'voice.network' : 'voice.failed'
+      setError(tt(key))
+    }
+    recognition.onend = () => {
+      setVoiceListening(false)
+      if (voiceRecognitionRef.current === recognition) voiceRecognitionRef.current = null
+    }
+    voiceRecognitionRef.current = recognition
+    try {
+      recognition.start()
+    } catch {
+      voiceRecognitionRef.current = null
+      setVoiceListening(false)
+      setError(tt('voice.failed'))
+    }
+  }
   const conversationAttachment = useConversationImageAttachment({
     sessions,
     conversation,
@@ -4903,6 +4952,19 @@ export function ImageGenPanel(props: {
               </div>
               <div className={css.promptFooter}>
                 <button type="button" className={css.promptClear} data-clear-prompt="" disabled={prompt === '' || enhancing} onClick={() => { setPrompt(''); promptInput.current?.focus() }}>{tt('prompt.clear')}</button>
+                <button
+                  type="button"
+                  className={`${css.enhanceButton} ${css.promptMatrixButton} ${css.voiceButton}`}
+                  data-voice-input=""
+                  data-listening={voiceListening ? '' : undefined}
+                  aria-pressed={voiceListening}
+                  disabled={!voiceSupported}
+                  title={voiceSupported ? tt(voiceListening ? 'voice.stopHint' : 'voice.startHint') : tt('voice.unsupported')}
+                  onClick={toggleVoiceInput}
+                >
+                  <Mic size={13} aria-hidden="true" />
+                  {tt(voiceListening ? 'voice.stop' : 'voice.button')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-recipe-trigger=""
                   title={tt('recipes.openHint')}
                   onClick={() => { setRecipeOpen(true) }}>
