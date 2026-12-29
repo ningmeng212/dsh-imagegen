@@ -1,0 +1,24 @@
+.panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.hint { margin: 3px 0 0; font-size: 12px; color: var(--dsw-alias-label-dimmed); line-height: 1.5; }
+.headActions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.button:disabled { opacity: .5; cursor: default; }
+.hiddenFile { display: none; }
+.counts { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.error { margin: 0; padding: 7px 9px; border-radius: 7px; background: #fdecec; color: #8b1d1d; font-size: 12px; overflow-wrap: anywhere; }
+.notice { margin: 0; padding: 7px 9px; border-radius: 7px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
