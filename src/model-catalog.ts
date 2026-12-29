@@ -8,7 +8,7 @@
  * Framework-free (pure data + regex), safe for the client bundle to inline.
  */
 
-export type ModelFamily = 'gpt-image' | 'dall-e' | 'grok' | 'nanobanana' | 'seedream' | 'sensenova' | 'zhipu' | 'qwen' | 'minimax' | 'cloudflare' | 'unknown'
+export type ModelFamily = 'gpt-image' | 'dall-e' | 'grok' | 'nanobanana' | 'seedream' | 'sensenova' | 'zhipu' | 'qwen' | 'minimax' | 'cloudflare' | 'fal' | 'stability' | 'unknown'
 
 /**
  * Native upstream quality tiers for models that pass a `quality` value
@@ -134,6 +134,23 @@ const ENTRIES: Record<Exclude<ModelFamily, 'unknown'>, Omit<FamilyDescription, '
     supportsAspectRatio: false,
     qualityTiers: ['auto'],
   },
+  fal: {
+    label: 'Fal',
+    labelZh: 'Fal.ai',
+    known: true,
+    supportsEdit: true,
+    supportsAspectRatio: true,
+    qualityTiers: ['1K', '2K'],
+  },
+  stability: {
+    label: 'Stability',
+    labelZh: 'Stability AI',
+    known: true,
+    // Only SD3.5 accepts an image-to-image request; Ultra/Core are text-only.
+    supportsEdit: false,
+    supportsAspectRatio: true,
+    qualityTiers: ['1K'],
+  },
 }
 
 /** Documented upstream prompt hard limits (UTF-16 code units). The engine
@@ -226,6 +243,8 @@ export const ALL_IMAGE_RATIOS = EXTENDED_NANO_RATIOS
 /** Classify one upstream model id into its request-shaping family. */
 function describeFamily(model: string): FamilyDescription {
   const id = familyIdOf(model)
+  const full = model.trim().toLowerCase()
+  if (/^fal-ai\//.test(full) || /^fal\.ai\//.test(full)) return { family: 'fal', ...ENTRIES.fal }
   if (/^gpt-image/i.test(id)) {
     const native = /^gpt-image-2\.6-sunburst(?:[-_.]|$)/i.test(id) ? [...NATIVE_QUALITY_TIERS] : []
     return { family: 'gpt-image', ...ENTRIES['gpt-image'], ...native.length > 0 ? { nativeQualityTiers: native } : {} }
@@ -246,6 +265,7 @@ function describeFamily(model: string): FamilyDescription {
   if (/^qwen-image(?:[-_.]|$)/i.test(id)) return { family: 'qwen', ...ENTRIES.qwen }
   if (/^(?:minimax[-_/])?image-\d+/i.test(id)) return { family: 'minimax', ...ENTRIES.minimax }
   if (/^@cf\//i.test(id)) return { family: 'cloudflare', ...ENTRIES.cloudflare }
+  if (/^(?:stable-image-(?:ultra|core)|sd3(?:\.5)?(?:[-_.]|$)|stable-diffusion-3)/i.test(id)) return { family: 'stability', ...ENTRIES.stability }
   return { family: 'unknown', label: 'unknown', labelZh: '未知协议', known: false, supportsEdit: true, supportsAspectRatio: false, qualityTiers: [] }
 }
 

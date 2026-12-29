@@ -27,7 +27,7 @@ export const SUBSCRIPTION_PROVIDERS = ['chatgpt-sub', 'grok-sub', 'google-sub', 
 export type SubscriptionProvider = typeof SUBSCRIPTION_PROVIDERS[number]
 
 /** Transport protocol a channel uses to reach its gateway. */
-export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini' | 'sdwebui'
+export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini' | 'sdwebui' | 'fal' | 'stability'
 
 /** Stored preference: auto keeps old channels on images unless the URL is explicit. */
 export type ChannelProtocolPreference = 'auto' | ChannelProtocol
@@ -78,9 +78,33 @@ export function isSdWebUiUrl(value: string): boolean {
   }
 }
 
+/** Whether an endpoint URL points at Fal's synchronous `fal.run` host. */
+export function isFalUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed === '') return false
+  try {
+    return new URL(trimmed).hostname.toLowerCase() === 'fal.run'
+  } catch {
+    return false
+  }
+}
+
+/** Whether an endpoint URL names Stability AI's stable-image API. */
+export function isStabilityUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed === '') return false
+  try {
+    const url = new URL(trimmed)
+    return url.hostname.toLowerCase() === 'api.stability.ai'
+      || /\/stable-image(?:\/|$)/i.test(url.pathname)
+  } catch {
+    return /\/stable-image(?:\/|$)/i.test(trimmed)
+  }
+}
+
 /** Whether a stored value is one of the accepted protocol preferences. */
 export function isChannelProtocolPreference(value: unknown): value is ChannelProtocolPreference {
-  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini' || value === 'sdwebui'
+  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini' || value === 'sdwebui' || value === 'fal' || value === 'stability'
 }
 
 /** Both ModelScope inference sites use the same asynchronous Images API. */
@@ -95,10 +119,13 @@ export function isModelScopeInference(baseUrl: string): boolean {
 
 /** Resolve a channel preference without changing legacy behavior by default. */
 export function resolveChannelProtocol(apiUrl: string, preference: ChannelProtocolPreference | undefined = 'auto'): ChannelProtocol {
-  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini' || preference === 'sdwebui') return preference
+  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini' || preference === 'sdwebui' || preference === 'fal' || preference === 'stability') return preference
   if (isChatCompletionsUrl(apiUrl)) return 'chat-completions'
   if (isGeminiGenerateContentUrl(apiUrl)) return 'gemini'
-  return isSdWebUiUrl(apiUrl) ? 'sdwebui' : 'images'
+  if (isSdWebUiUrl(apiUrl)) return 'sdwebui'
+  if (isFalUrl(apiUrl)) return 'fal'
+  if (isStabilityUrl(apiUrl)) return 'stability'
+  return 'images'
 }
 
 /** Subscription channels with a fixed image model. */

@@ -9,12 +9,16 @@
  */
 
 import { isChatCompletionsUrl, isModelScopeInference, resolveChannelProtocol, type ChannelProtocolPreference, type GeneratedImage, type GenerateRequest, type GenerateResult } from './protocol.ts'
+import { ImageGenError } from './image-gen-error.ts'
+import { generateFalImages, generateStabilityImages } from './native-providers.ts'
 import { detectImageMime } from './image-format.ts'
 import { imageDimensions } from './image-dimensions.ts'
 import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFamily, normalizeNativeQualityTier, promptCharLimit } from './model-catalog.ts'
 import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, upstreamEditReferenceLimit, usesJsonGenerationEdits } from './edit-reference-policy.ts'
 import { validImageExtraBody, type ImageExtraBody } from './image-extra-body.ts'
 import { bodyByteLength, excerptOf, networkErrorFields, readResponseExcerpt, readResponseText, recordDiagnostic, type DiagnosticPhase } from './diagnostics-store.ts'
+
+export { ImageGenError } from './image-gen-error.ts'
 
 /** The upstream credentials the panel's settings card configures. */
 export interface UpstreamConfig {
@@ -46,21 +50,6 @@ export interface UpstreamConfig {
   downloadTimeoutMs?: number
   /** Retry budget for one upstream call (runtime selects 1 per key when rotating a key pool). */
   retryMaxAttempts?: number
-}
-
-/** A generation failure with a user-presentable message. */
-export class ImageGenError extends Error {
-  /** Stable wire code. */
-  readonly code: string
-  /** HTTP status when the failure came from a response; drives retry decisions. */
-  readonly status?: number
-
-  constructor(message: string, code = 'generate-failed', status?: number) {
-    super(message)
-    this.name = 'ImageGenError'
-    this.code = code
-    this.status = status
-  }
 }
 
 /**
@@ -2271,10 +2260,35 @@ export async function generateImage(upstream: UpstreamConfig, request: GenerateR
   const protocol = resolveChannelProtocol(baseUrl, upstream.protocol)
   if (protocol !== 'sdwebui' && upstream.apiKey.trim() === '') throw new ImageGenError('api_key 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
   const jsonEdit = request.mode === 'edit' && usesJsonGenerationEdits(upstream)
-  if (request.mask !== undefined && (request.mode !== 'edit' || jsonEdit || protocol === 'chat-completions' || protocol === 'gemini' || protocol === 'sdwebui' || ['grok', 'nanobanana', 'seedream', 'sensenova', 'qwen', 'minimax', 'zhipu', 'cloudflare'].includes(modelFamily(wireModel(request))))) {
+  if (request.mask !== undefined && (request.mode !== 'edit' || jsonEdit || protocol === 'chat-completions' || protocol === 'gemini' || protocol === 'sdwebui' || protocol === 'fal' || protocol === 'stability' || ['grok', 'nanobanana', 'seedream', 'sensenova', 'qwen', 'minimax', 'zhipu', 'cloudflare'].includes(modelFamily(wireModel(request))))) {
     throw new ImageGenError('当前模型或渠道协议不支持原生遮罩，请选择支持 images/edits 遮罩的 GPT Image 等 API 模型', 'mask-unsupported')
   }
   if (request.mode === 'edit') validateEditReferences(request, upstreamEditReferenceLimit(wireModel(request), upstream))
+  if (protocol === 'fal' || protocol === 'stability') {
+    const count = effectiveCount(request)
+    const generate = protocol === 'fal' ? generateFalImages : generateStabilityImages
+    const timeoutMs = upstreamTimeoutMs(request)
+    const settled = await Promise.allSettled(
+      Array.from({ length: count }, () => withTransientRetry(async () => {
+        const budget = requestSignal(options.signal, timeoutMs)
+        try {
+          return await generate({
+            baseUrl,
+            apiKey: upstream.apiKey,
+            model: wireModel(request),
+            request,
+            signal: budget.signal,
+            callerSignal: options.signal,
+            apiUrlFull: upstream.apiUrlFull,
+            timeoutMs,
+          })
+        } finally {
+          budget.dispose()
+        }
+      }, options.signal, upstream.retryMaxAttempts)),
+    )
+    return finalizeResult(fanOutResult(settled, count), request)
+  }
   if (protocol === 'sdwebui') {
     return finalizeResult(await generateSdWebUiImages(baseUrl, upstream, request, options.signal), request)
   }

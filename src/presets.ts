@@ -96,6 +96,32 @@ export const IMAGE_PRESETS: PresetProvider[] = [
     experimental: true,
   },
   {
+    id: 'fal-ai',
+    name: 'Fal.ai',
+    apiUrl: 'https://fal.run',
+    hint: 'Fal.ai 同步端点（fal.run）：文生图请求 {apiUrl}/{model}；图生图默认追加 /image-to-image，Kontext 等原生编辑模型可直接填端点 ID。',
+    protocol: 'fal',
+    models: [
+      { alias: 'fal-ai/flux/dev', id: 'fal-ai/flux/dev' },
+      { alias: 'fal-ai/flux/schnell', id: 'fal-ai/flux/schnell' },
+      { alias: 'fal-ai/flux-pro/v1.1', id: 'fal-ai/flux-pro/v1.1' },
+      { alias: 'fal-ai/flux-pro/kontext', id: 'fal-ai/flux-pro/kontext' },
+    ],
+  },
+  {
+    id: 'stability-ai',
+    name: 'Stability AI 官方',
+    apiUrl: 'https://api.stability.ai',
+    hint: 'Stable Image Ultra / Core 文生图，以及 SD3.5 Large / Medium 文生图与图生图（图生图仅 SD3.5）。',
+    protocol: 'stability',
+    models: [
+      { alias: 'stable-image-ultra', id: 'stable-image-ultra' },
+      { alias: 'stable-image-core', id: 'stable-image-core' },
+      { alias: 'sd3.5-large', id: 'sd3.5-large' },
+      { alias: 'sd3.5-medium', id: 'sd3.5-medium' },
+    ],
+  },
+  {
     id: 'xai-grok',
     name: 'xAI（Grok）',
     apiUrl: 'https://api.x.ai/v1',
