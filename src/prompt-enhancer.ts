@@ -2,6 +2,7 @@
 
 import { isLikelyImageModelId } from './model-catalog.ts'
 import { isChatCompletionsUrl, resolveChannelProtocol, type ChannelProtocolPreference } from './protocol.ts'
+import { comfyUiBaseUrl } from './comfyui.ts'
 
 export interface PromptModelConfig {
   apiUrl: string
@@ -10,7 +11,7 @@ export interface PromptModelConfig {
 }
 
 /** Why a channel cannot back a chat request (absent when it can). */
-export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini' | 'sdwebui'
+export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini' | 'sdwebui' | 'comfyui'
 
 /** Where the chat request's credential came from. */
 export type PromptKeySource = 'draft' | 'custom' | 'channel' | 'none'
@@ -84,10 +85,12 @@ function headers(apiKey: string, apiUrl = ''): HeadersInit {
   const key = apiKey.trim()
   let host = ''
   let sdWebUi = false
+  let comfyUi = false
   try {
     const url = new URL(apiUrl)
     host = url.hostname.toLowerCase()
     sdWebUi = /\/sdapi\/v1(?:\/|$)/i.test(url.pathname)
+    comfyUi = /\/(?:object_info(?:\/|$)|prompt(?:\/|$)|view(?:\/|$)|history(?:\/|$))/i.test(url.pathname)
   } catch {
     host = ''
   }
@@ -97,7 +100,7 @@ function headers(apiKey: string, apiUrl = ''): HeadersInit {
       ? {}
       : host === 'generativelanguage.googleapis.com'
         ? { 'x-goog-api-key': key }
-        : sdWebUi && key.includes(':')
+        : (sdWebUi || comfyUi) && key.includes(':')
           ? { authorization: `Basic ${Buffer.from(key, 'utf8').toString('base64')}` }
           : { authorization: `Bearer ${key}` },
   }
@@ -124,6 +127,9 @@ function modelListUrls(config: ModelListConfig): string[] {
   if (resolveChannelProtocol(base, config.protocol) === 'sdwebui') {
     const root = base.replace(/\/sdapi\/v1(?:\/(?:sd-models|txt2img|img2img))?\/?$/i, '')
     return [`${root}/sdapi/v1/sd-models`]
+  }
+  if (resolveChannelProtocol(base, config.protocol) === 'comfyui') {
+    return [`${comfyUiBaseUrl(base)}/object_info/CheckpointLoaderSimple`]
   }
   if (resolveChannelProtocol(base, config.protocol) === 'chat-completions' && isChatCompletionsUrl(base)) {
     const url = new URL(base)
@@ -182,6 +188,23 @@ function errorMessageOf(body: unknown, fallback: string): string {
 }
 
 function modelRecordsOf(body: unknown): ModelRecord[] | undefined {
+  if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
+    const record = body as Record<string, unknown>
+    const node = record.CheckpointLoaderSimple
+    if (node !== null && typeof node === 'object') {
+      const input = (node as { input?: unknown }).input
+      if (input !== null && typeof input === 'object') {
+        const required = (input as { required?: unknown }).required
+        if (required !== null && typeof required === 'object') {
+          const ckpt = (required as { ckpt_name?: unknown }).ckpt_name
+          const names = Array.isArray(ckpt) && Array.isArray(ckpt[0])
+            ? ckpt[0].filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+            : []
+          if (names.length > 0) return names.map(id => ({ id }))
+        }
+      }
+    }
+  }
   const candidate = Array.isArray(body)
     ? body
     : body !== null && typeof body === 'object' && Array.isArray((body as { data?: unknown }).data)
@@ -367,7 +390,8 @@ export async function listOpenAIModels(config: ModelListConfig): Promise<string[
 
 /** List only models that advertise or conventionally represent image generation. */
 export async function listImageModels(config: ModelListConfig): Promise<string[]> {
-  if (resolveChannelProtocol(config.apiUrl.trim(), config.protocol) === 'sdwebui') {
+  const protocol = resolveChannelProtocol(config.apiUrl.trim(), config.protocol)
+  if (protocol === 'sdwebui' || protocol === 'comfyui') {
     return [...new Set((await listModelRecords(config)).map(record => record.id))].sort((a, b) => a.localeCompare(b))
   }
   // Only the image path probes `?kind=image`: the chat model list must stay

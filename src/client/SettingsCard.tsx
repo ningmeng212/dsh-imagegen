@@ -22,7 +22,7 @@ import { ImageGenApi } from './api.ts'
 import type { ImageGenScope } from './settings-scope.ts'
 import { validImageExtraBody } from '../image-extra-body.ts'
 import { describeModel, isNanoBanana3 } from '../model-catalog.ts'
-import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
+import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isLocalImageProtocol, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenKey } from './locales.ts'
 import { tt, errorMessage, type TranslateValues } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
@@ -712,8 +712,8 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
     .filter(group => group.models.length > 0)
   const modelAliases = [...new Set(modelGroups.flatMap(group => group.models))]
   const editing = editingId === null ? undefined : channels.find(channel => channel.id === editingId)
-  const channelIsSdWebUi = (channel: ChannelDraft): boolean => resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui'
-  const readyChannels = channels.filter(channel => (state.channels.keySet[channel.id] === true || channelIsSdWebUi(channel)) && channel.models.length > 0).length
+  const channelIsLocalImage = (channel: ChannelDraft): boolean => isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
+  const readyChannels = channels.filter(channel => (state.channels.keySet[channel.id] === true || channelIsLocalImage(channel)) && channel.models.length > 0).length
   const totalModels = channels.reduce((total, channel) => total + channel.models.length, 0)
   const channelSummary = channels.length === 0
     ? t('settings.summaryNotConfigured')
@@ -725,7 +725,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
     && channel.apiUrlFull !== true
     && channel.apiUrl.trim() !== ''
     && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'gemini'
-    && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'sdwebui'
+    && !isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
   const promptChannels = state.channels.channels
   const selectedPromptChannelId = state.promptChannelId.text.trim()
   const autoPromptChannel = promptChannels.find(promptChannelUsable)
@@ -745,6 +745,8 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
           ? t('settings.promptChannelGemini')
           : resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui'
             ? t('settings.promptChannelSdWebUi')
+            : resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui'
+              ? t('settings.promptChannelComfyUi')
             : t('settings.promptChannelFullUrl')
       return {
         value: channel.id,
@@ -763,7 +765,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
   const promptEffectiveBroken = promptCustomMode ? customPromptUrl === '' : selectedPromptChannel === undefined
   const promptChannelNeedsKey = !promptCustomMode
     && selectedPromptChannel !== undefined
-    && resolveChannelProtocol(selectedPromptChannel.apiUrl, selectedPromptChannel.protocol) !== 'sdwebui'
+    && !isLocalImageProtocol(resolveChannelProtocol(selectedPromptChannel.apiUrl, selectedPromptChannel.protocol))
     && state.channels.keySet[selectedPromptChannel.id] !== true
   /** Whether the custom endpoint has a credential (typed now or already stored). */
   const promptCustomKeySet = state.promptApiKey.text.trim() !== '' || props.secretSet('promptApiKey')
@@ -942,7 +944,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
                 const keyHeld = state.channels.keySet[channel.id] === true
                 const subscriptionProvider = isSubscriptionProvider(channel.subscription) ? channel.subscription : undefined
                 const subscriptionState = subscriptionProvider === undefined ? undefined : subscriptionStatus[subscriptionProvider]
-                const localWebUi = resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui'
+                const localWebUi = isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
                 const ready = subscriptionProvider === undefined ? (keyHeld || localWebUi) && channel.models.length > 0 : subscriptionState?.state === 'logged-in'
                 const isDefault = channel.id === state.channels.defaultChannelId
                 if (confirmDeleteId === channel.id) {
@@ -1864,7 +1866,7 @@ function ChannelEditor(props: {
   const subscription = isSubscriptionProvider(channel.subscription) ? channel.subscription : undefined
   const subscriptionMode = channel.auth === 'subscription' && subscription !== undefined
   const imageProtocol = resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions'
-  const sdWebUi = resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui'
+  const localWebUi = isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
   const watermarkModels = imageProtocol ? channel.models.filter(model => describeModel(model.id.trim() || model.alias).supportsWatermarkToggle) : []
   const promptExtendModels = imageProtocol ? channel.models.filter(model => describeModel(model.id.trim() || model.alias).supportsPromptExtend) : []
   const initialExtraBody = channel.extraBody === undefined ? '' : JSON.stringify(channel.extraBody, null, 2)
@@ -1919,7 +1921,7 @@ function ChannelEditor(props: {
   }
 
   const detect = (): void => {
-    if (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions' && !sdWebUi) return
+    if (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions' && !localWebUi) return
     setDetecting(true)
     setDetectError(null)
     const payload: Record<string, unknown> = {
@@ -1944,7 +1946,7 @@ function ChannelEditor(props: {
   useEffect(() => {
     if (autoDetected.current) return
     autoDetected.current = true
-    if (!subscriptionMode && (!channel.apiUrlFull || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'chat-completions' || sdWebUi) && channel.apiUrl.trim() !== '' && (props.keyHeld || keyDraft.trim() !== '' || sdWebUi)) detect()
+    if (!subscriptionMode && (!channel.apiUrlFull || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'chat-completions' || localWebUi) && channel.apiUrl.trim() !== '' && (props.keyHeld || keyDraft.trim() !== '' || localWebUi)) detect()
   }, [])
 
   const addManual = (): void => {
@@ -2081,6 +2083,7 @@ function ChannelEditor(props: {
               <option value="chat-completions">{t('channels.protocolChat')}</option>
               <option value="gemini">{t('channels.protocolGemini')}</option>
               <option value="sdwebui">{t('channels.protocolSdWebUi')}</option>
+              <option value="comfyui">{t('channels.protocolComfyUi')}</option>
             </Select>
           </div>
         </div>
@@ -2181,7 +2184,7 @@ function ChannelEditor(props: {
         <div className={css.modelCatalog}>
         <div className={css.editorSectionHeader}>
           <h4 className={css.label}>{t('channels.modelCatalogTitle')}</h4>
-          <button type="button" className={css.modelFetch} disabled={!props.writable || detecting || (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions' && !sdWebUi)} onClick={detect}>
+          <button type="button" className={css.modelFetch} disabled={!props.writable || detecting || (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions' && !localWebUi)} onClick={detect}>
             {detecting ? t('channels.detecting') : candidates === null && channel.models.length === 0 ? t('channels.detectFirst') : t('channels.detect')}
           </button>
         </div>

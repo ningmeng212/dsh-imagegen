@@ -311,7 +311,7 @@ function hasChannelAuthentication(channel: RuntimeChannel): boolean {
   return channel.auth === 'subscription'
     ? channel.subscription !== undefined
     : channel.apiUrl.trim() !== ''
-      && (channel.apiKey.trim() !== '' || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui')
+      && (channel.apiKey.trim() !== '' || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui' || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui')
 }
 
 export function ensureAgentImageConfigured(config: AgentImageToolConfig, channel?: RuntimeChannel): void {

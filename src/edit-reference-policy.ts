@@ -20,6 +20,7 @@ export function usesJsonGenerationEdits(channel: EditChannel = {}): boolean {
 }
 
 export function channelModelSupportsEdit(model: string, channel: EditChannel = {}): boolean {
+  if (resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol) === 'comfyui') return false
   return usesJsonGenerationEdits(channel)
     || resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol) === 'gemini'
     || resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol) === 'sdwebui'
@@ -30,6 +31,7 @@ export function channelModelSupportsEdit(model: string, channel: EditChannel = {
 export function upstreamEditReferenceLimit(model: string, channel: EditChannel = {}): number {
   if (channel.auth === 'subscription') return SUBSCRIPTION_EDIT_REFERENCE_LIMIT
   const protocol = resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol)
+  if (protocol === 'comfyui') return 0
   if (protocol === 'chat-completions') return EDIT_REFERENCE_LIMIT
   if (protocol === 'sdwebui') return 1
   if (protocol === 'gemini') {

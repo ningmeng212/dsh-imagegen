@@ -38,7 +38,7 @@ export type ImageRouteResult =
 export function routeChannelConnected(channel: RouteChannel): boolean {
   if (channel.auth === 'subscription') return channel.subscription !== undefined
   if (channel.apiUrl.trim() === '') return false
-  if (resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui') return true
+  if (resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui' || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui') return true
   return typeof channel.apiKey === 'string' && channel.apiKey.trim() !== ''
 }
 

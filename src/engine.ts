@@ -15,6 +15,7 @@ import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFami
 import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, upstreamEditReferenceLimit, usesJsonGenerationEdits } from './edit-reference-policy.ts'
 import { validImageExtraBody, type ImageExtraBody } from './image-extra-body.ts'
 import { bodyByteLength, excerptOf, networkErrorFields, readResponseExcerpt, readResponseText, recordDiagnostic, type DiagnosticPhase } from './diagnostics-store.ts'
+import { buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiViewUrl } from './comfyui.ts'
 
 /** The upstream credentials the panel's settings card configures. */
 export interface UpstreamConfig {
@@ -1627,6 +1628,199 @@ async function generateSdWebUiImages(
   return fanOutResult(settled, count)
 }
 
+/** Optional auth + JSON headers for a local ComfyUI instance. */
+function comfyUiHeaders(apiKey: string, withBody: boolean): Record<string, string> {
+  const key = apiKey.trim()
+  const headers: Record<string, string> = { accept: 'application/json' }
+  if (withBody) headers['content-type'] = 'application/json'
+  if (key !== '') {
+    headers.authorization = key.includes(':')
+      ? `Basic ${Buffer.from(key, 'utf8').toString('base64')}`
+      : `Bearer ${key}`
+  }
+  return headers
+}
+
+/** Submit one ComfyUI txt2img workflow, poll its history, then download the output. */
+async function requestOneComfyUiImage(
+  baseUrl: string,
+  upstream: UpstreamConfig,
+  request: GenerateRequest,
+  signal?: AbortSignal,
+): Promise<GeneratedImage[]> {
+  const isAborted = (): boolean => signal?.aborted === true
+  if (request.mode === 'edit') {
+    throw new ImageGenError('本地 ComfyUI 基础通道当前仅支持文生图，请切回文生图模式', 'edit-unsupported')
+  }
+  if (upstream.extraBody !== undefined && Object.keys(upstream.extraBody).length > 0) {
+    throw new ImageGenError('本地 ComfyUI 渠道不支持额外请求参数', 'invalid-extra-image-body')
+  }
+  const model = wireModel(request)
+  if (model.trim() === '') throw new ImageGenError('ComfyUI 渠道需要先检测并选择 checkpoint 模型', 'config-missing')
+  const root = comfyUiBaseUrl(baseUrl)
+  const workflow = buildComfyUiWorkflow(request, model)
+  const submitBody = JSON.stringify({ prompt: workflow, client_id: `dsh-imagegen-${Math.random().toString(36).slice(2, 10)}` })
+  const submitUrl = `${root}/prompt`
+  const totalTimeoutMs = upstreamTimeoutMs(request)
+  const deadline = Date.now() + Math.max(totalTimeoutMs, 60_000)
+  const submitBudget = requestSignal(signal, Math.min(totalTimeoutMs, 120_000))
+  let promptId = ''
+  try {
+    const context = attemptContext(upstream, request, 'generate', submitUrl, 'POST', submitBody, Date.now())
+    let response: Response
+    try {
+      response = await fetch(submitUrl, { method: 'POST', headers: comfyUiHeaders(upstream.apiKey, true), body: submitBody, signal: submitBudget.signal })
+    } catch (error) {
+      const network = networkErrorFields(error)
+      const failure = isBudgetTimeout(error)
+        ? new ImageGenError(`ComfyUI 提交超时（${Math.round(Math.min(totalTimeoutMs, 120_000) / 1000)} 秒）`, 'upstream-timeout')
+        : signal?.aborted === true
+          ? new ImageGenError('任务已取消', 'cancelled')
+          : new ImageGenError(
+            `无法连接本地 ComfyUI：${network.detail}${network.errorCode === undefined ? '' : ` [${network.errorCode}]`} · 请求地址 ${displayUrl(submitUrl)}`,
+            'upstream-unreachable',
+          )
+      recordFailure(context, failure)
+      throw failure
+    }
+    const responseText = await readResponseText(response)
+    let payload: unknown
+    try {
+      payload = JSON.parse(responseText)
+    } catch (error) {
+      const failure = isBudgetTimeout(error)
+        ? new ImageGenError('ComfyUI 提交响应超时', 'upstream-timeout')
+        : signal?.aborted === true
+          ? new ImageGenError('任务已取消', 'cancelled')
+          : new ImageGenError(`ComfyUI 返回了非 JSON 响应（HTTP ${response.status}）`, 'upstream-invalid', response.status)
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: responseText })
+      throw failure
+    }
+    const record = payload !== null && typeof payload === 'object' ? payload as Record<string, unknown> : {}
+    const errorValue = record.error
+    const detail = typeof errorValue === 'string'
+      ? errorValue
+      : errorValue !== null && typeof errorValue === 'object' && typeof (errorValue as { message?: unknown }).message === 'string'
+        ? (errorValue as { message: string }).message
+        : ''
+    promptId = typeof record.prompt_id === 'string' ? record.prompt_id : ''
+    if (!response.ok || promptId === '') {
+      const failure = new ImageGenError(detail === '' ? `ComfyUI 未返回 prompt_id（HTTP ${response.status}）` : `ComfyUI：${detail}`, 'upstream-rejected', response.status)
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: responseText })
+      throw failure
+    }
+  } finally {
+    submitBudget.dispose()
+  }
+
+  let delay = 800
+  while (Date.now() < deadline) {
+    if (signal?.aborted === true) throw new ImageGenError('任务已取消', 'cancelled')
+    const remaining = Math.max(1, deadline - Date.now())
+    const historyUrl = `${root}/history/${encodeURIComponent(promptId)}`
+    const pollBudget = requestSignal(signal, Math.min(30_000, remaining))
+    const context = attemptContext(upstream, request, 'poll-task', historyUrl, 'GET', undefined, Date.now())
+    let payload: unknown
+    try {
+      let response: Response
+      try {
+        response = await fetch(historyUrl, { headers: comfyUiHeaders(upstream.apiKey, false), signal: pollBudget.signal })
+      } catch (error) {
+        const network = networkErrorFields(error)
+        const failure = isBudgetTimeout(error)
+          ? new ImageGenError('ComfyUI 历史查询超时', 'upstream-timeout')
+          : isAborted()
+            ? new ImageGenError('任务已取消', 'cancelled')
+            : new ImageGenError(`无法连接本地 ComfyUI：${network.detail}`, 'upstream-unreachable')
+        recordFailure(context, failure)
+        throw failure
+      }
+      const text = await readResponseText(response)
+      try {
+        payload = JSON.parse(text)
+      } catch (error) {
+        const failure = isBudgetTimeout(error)
+          ? new ImageGenError('ComfyUI 历史查询响应超时', 'upstream-timeout')
+          : isAborted()
+            ? new ImageGenError('任务已取消', 'cancelled')
+            : new ImageGenError(`ComfyUI 历史接口返回了非 JSON 响应（HTTP ${response.status}）`, 'upstream-invalid', response.status)
+        recordFailure(context, failure, { status: response.status, bodyExcerpt: text })
+        throw failure
+      }
+      if (!response.ok) {
+        const failure = new ImageGenError(`${upstreamMessage(payload, response.status)}（HTTP ${response.status}）`, 'upstream-rejected', response.status)
+        recordFailure(context, failure, { status: response.status, bodyExcerpt: text })
+        throw failure
+      }
+    } finally {
+      pollBudget.dispose()
+    }
+    const executionError = comfyUiHistoryError(payload, promptId)
+    if (executionError !== undefined) {
+      const failure = new ImageGenError(`ComfyUI：${executionError}`, 'upstream-rejected')
+      recordFailure(context, failure)
+      throw failure
+    }
+    const refs = comfyUiHistoryImages(payload, promptId)
+    if (refs.length > 0) {
+      const images: GeneratedImage[] = []
+      for (const ref of refs) {
+        const url = comfyUiViewUrl(root, ref)
+        const downloadBudget = requestSignal(signal, downloadBudgetMs(upstream))
+        const downloadContext = attemptContext(upstream, request, 'fetch-result', url, 'GET', undefined, Date.now())
+        try {
+          let response: Response
+          try {
+            response = await fetch(url, { headers: comfyUiHeaders(upstream.apiKey, false), signal: downloadBudget.signal })
+          } catch (error) {
+            const network = networkErrorFields(error)
+            const failure = isBudgetTimeout(error)
+              ? new ImageGenError('ComfyUI 图片下载超时', 'upstream-timeout')
+              : isAborted()
+                ? new ImageGenError('任务已取消', 'cancelled')
+                : new ImageGenError(`无法下载 ComfyUI 图片：${network.detail}`, 'upstream-unreachable')
+            recordFailure(downloadContext, failure)
+            throw failure
+          }
+          const bytes = Buffer.from(await response.arrayBuffer())
+          if (!response.ok) {
+            const failure = new ImageGenError(`ComfyUI 图片下载失败（HTTP ${response.status}）`, 'upstream-rejected', response.status)
+            recordFailure(downloadContext, failure, { status: response.status, responseBytes: bytes.byteLength })
+            throw failure
+          }
+          const mime = detectImageMime(bytes)
+          if (mime === undefined) {
+            const failure = new ImageGenError('ComfyUI 返回了无法识别的图片数据', 'upstream-invalid', response.status)
+            recordFailure(downloadContext, failure, { status: response.status, responseBytes: bytes.byteLength })
+            throw failure
+          }
+          images.push({ b64: bytes.toString('base64'), mime })
+        } finally {
+          downloadBudget.dispose()
+        }
+      }
+      if (images.length > 0) return images
+    }
+    await waitForPoll(Math.min(delay, remaining), signal)
+    delay = Math.min(4_000, Math.round(delay * 1.5))
+  }
+  throw new ImageGenError(`ComfyUI 生成超时（${Math.round(Math.max(totalTimeoutMs, 60_000) / 1000)} 秒）`, 'upstream-timeout')
+}
+
+/** Run N parallel ComfyUI txt2img jobs and flatten the result. */
+async function generateComfyUiImages(
+  baseUrl: string,
+  upstream: UpstreamConfig,
+  request: GenerateRequest,
+  signal?: AbortSignal,
+): Promise<GenerateResult> {
+  const count = effectiveCount(request)
+  const settled = await Promise.allSettled(
+    Array.from({ length: count }, () => withTransientRetry(() => requestOneComfyUiImage(baseUrl, upstream, request, signal), signal, upstream.retryMaxAttempts)),
+  )
+  return fanOutResult(settled, count)
+}
+
 /**
  * Qwen-Image (DashScope native multimodal-generation): one chat-style request
  * carries the prompt (plus the reference image for edit mode) and answers
@@ -2269,14 +2463,17 @@ export async function generateImage(upstream: UpstreamConfig, request: GenerateR
   const baseUrl = normalizeModelScopeBaseUrl(configuredBaseUrl, upstream.apiUrlFull === true)
   if (baseUrl === '') throw new ImageGenError('api_url 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
   const protocol = resolveChannelProtocol(baseUrl, upstream.protocol)
-  if (protocol !== 'sdwebui' && upstream.apiKey.trim() === '') throw new ImageGenError('api_key 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
+  if (protocol !== 'sdwebui' && protocol !== 'comfyui' && upstream.apiKey.trim() === '') throw new ImageGenError('api_key 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
   const jsonEdit = request.mode === 'edit' && usesJsonGenerationEdits(upstream)
-  if (request.mask !== undefined && (request.mode !== 'edit' || jsonEdit || protocol === 'chat-completions' || protocol === 'gemini' || protocol === 'sdwebui' || ['grok', 'nanobanana', 'seedream', 'sensenova', 'qwen', 'minimax', 'zhipu', 'cloudflare'].includes(modelFamily(wireModel(request))))) {
+  if (request.mask !== undefined && (request.mode !== 'edit' || jsonEdit || protocol === 'chat-completions' || protocol === 'gemini' || protocol === 'sdwebui' || protocol === 'comfyui' || ['grok', 'nanobanana', 'seedream', 'sensenova', 'qwen', 'minimax', 'zhipu', 'cloudflare'].includes(modelFamily(wireModel(request))))) {
     throw new ImageGenError('当前模型或渠道协议不支持原生遮罩，请选择支持 images/edits 遮罩的 GPT Image 等 API 模型', 'mask-unsupported')
   }
   if (request.mode === 'edit') validateEditReferences(request, upstreamEditReferenceLimit(wireModel(request), upstream))
   if (protocol === 'sdwebui') {
     return finalizeResult(await generateSdWebUiImages(baseUrl, upstream, request, options.signal), request)
+  }
+  if (protocol === 'comfyui') {
+    return finalizeResult(await generateComfyUiImages(baseUrl, upstream, request, options.signal), request)
   }
   if (protocol === 'chat-completions') {
     return finalizeResult(await generateChatCompletionImages(upstream, baseUrl, request, options.signal), request)
