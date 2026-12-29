@@ -34,6 +34,8 @@ import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { PipelineDialog } from './PipelineDialog.tsx'
 import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
+import { CharacterCardDialog } from './CharacterCardDialog.tsx'
+import { appendCharacterPrompt } from './character-card.ts'
 import { appendBrandPrompt } from './brand-kit.ts'
 import { ECOMMERCE_PLATFORM_PRESETS, applyEcommercePlatformPreset, ecommercePlatformGuidance } from './ecommerce-platforms.ts'
 import {
@@ -47,7 +49,7 @@ import {
 } from './ecommerce-manifest.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
-import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, UserRound, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Button, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -1431,6 +1433,7 @@ export function ImageGenPanel(props: {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [complianceOpen, setComplianceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
+  const [characterCardOpen, setCharacterCardOpen] = useState(false)
   const [helpCenterOpen, setHelpCenterOpen] = useState(false)
   const [pipelineOpen, setPipelineOpen] = useState(false)
   const [portfolioOpen, setPortfolioOpen] = useState(false)
@@ -3804,6 +3807,7 @@ export function ImageGenPanel(props: {
     { id: 'open-diagnostics', group: tt('commandPalette.group.open'), label: tt('diagnostics.open'), keywords: 'diagnostics logs', run: () => { setDiagnosticsOpen(true) } },
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
+    { id: 'open-character-cards', group: tt('commandPalette.group.open'), label: tt('characterCard.title'), keywords: 'character consistency reference card person', disabled: workspace !== 'normal', run: () => { setCharacterCardOpen(true) } },
     { id: 'open-pipeline', group: tt('commandPalette.group.open'), label: tt('pipeline.title'), keywords: 'pipeline workflow automation steps background watermark batch', disabled: workspace !== 'normal', run: () => { setPipelineOpen(true) } },
     { id: 'open-long-article', group: tt('commandPalette.group.open'), label: tt('longArticle.title'), keywords: 'article long text illustration sections blog', disabled: workspace !== 'normal', run: () => { setLongArticleOpen(true) } },
     { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
@@ -4918,7 +4922,7 @@ export function ImageGenPanel(props: {
                   onAdd={editReferences.add} onRemove={editReferences.remove} onClear={editReferences.clear}
                   notice={referencePolicyWarning}
                   reverse={{ selectedId: reverseReference?.id ?? '', onSelect: setReverseReferenceId, onRun: reverseReferencePrompt }} />
-                {editSource !== undefined ? <div className={css.referenceActions}><StudioActionButton icon={<Paintbrush />} onClick={() => setMaskEditorOpen(true)}>{tt(editMask === undefined ? 'mask.title' : 'mask.edit')}</StudioActionButton>{editMask !== undefined ? <StudioActionButton icon={<X />} onClick={() => setEditMask(undefined)}>{tt('mask.remove')}</StudioActionButton> : null}</div> : null}
+                {editSource !== undefined ? <div className={css.referenceActions}><StudioActionButton icon={<Paintbrush />} onClick={() => setMaskEditorOpen(true)}>{tt(editMask === undefined ? 'mask.title' : 'mask.edit')}</StudioActionButton>{editMask !== undefined ? <StudioActionButton icon={<X />} onClick={() => setEditMask(undefined)}>{tt('mask.remove')}</StudioActionButton> : null}<StudioActionButton icon={<UserRound />} data-character-card="" onClick={() => setCharacterCardOpen(true)}>{tt('characterCard.open')}</StudioActionButton></div> : null}
               </section>
             ) : null}
 
@@ -5989,6 +5993,24 @@ export function ImageGenPanel(props: {
       <DiagnosticsPanel api={api} open={diagnosticsOpen} onClose={() => { setDiagnosticsOpen(false) }} />
       {complianceOpen ? <ComplianceDialog prompt={prompt} onChange={setPrompt} onClose={() => { setComplianceOpen(false) }} /> : null}
       {brandKitOpen ? <BrandKitDialog onApply={kit => { setPrompt(current => appendBrandPrompt(current, kit)) }} onClose={() => { setBrandKitOpen(false) }} /> : null}
+      {characterCardOpen ? (
+        <CharacterCardDialog
+          onApply={card => {
+            if (workspace !== 'normal') setWorkspace('normal')
+            setTab('edit')
+            const references = card.references.slice(0, Math.max(0, editLimit))
+            if (references.length > 0) {
+              editReferences.restore(references.map((reference, index) => ({
+                name: reference.name === '' ? `${card.name}-${index + 1}.jpg` : reference.name,
+                dataUrl: reference.dataUrl,
+                bytes: reference.bytes,
+              })))
+            }
+            setPrompt(current => appendCharacterPrompt(current, card))
+          }}
+          onClose={() => { setCharacterCardOpen(false) }}
+        />
+      ) : null}
       {pipelineOpen ? (
         <PipelineDialog
           prompt={prompt}
