@@ -22,6 +22,15 @@ import { ImageGenApi } from './api.ts'
 import type { ImageGenScope } from './settings-scope.ts'
 import { validImageExtraBody } from '../image-extra-body.ts'
 import { COMFYUI_WORKFLOW_PRESETS } from '../comfyui.ts'
+import {
+  loadComfyWorkflowLibrary,
+  newComfyWorkflowId,
+  removeComfyWorkflowTemplate,
+  saveComfyWorkflowLibrary,
+  upsertComfyWorkflowTemplate,
+  validateComfyWorkflowDraft,
+  type ComfyWorkflowTemplate,
+} from './comfy-workflow-library.ts'
 import { describeModel, isNanoBanana3 } from '../model-catalog.ts'
 import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isLocalImageProtocol, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenKey } from './locales.ts'
@@ -1880,6 +1889,11 @@ function ChannelEditor(props: {
   const [comfyWorkflowDraft, setComfyWorkflowDraft] = useState(initialComfyWorkflow)
   const [comfyWorkflowInvalid, setComfyWorkflowInvalid] = useState(false)
   const [comfyPreset, setComfyPreset] = useState('')
+  const [comfyLibrary, setComfyLibrary] = useState<ComfyWorkflowTemplate[]>(() => loadComfyWorkflowLibrary(window.localStorage))
+  const [comfyLibraryId, setComfyLibraryId] = useState('')
+  const [comfyLibraryName, setComfyLibraryName] = useState('')
+  const [comfyLibraryDescription, setComfyLibraryDescription] = useState('')
+  const [comfyLibraryStatus, setComfyLibraryStatus] = useState('')
   const nanoBanana3Models = channel.models.filter(model => isNanoBanana3(model.id.trim() || model.alias))
   const mergeExtraBodyPreset = (preset: Record<string, unknown>): void => {
     try {
@@ -1905,18 +1919,68 @@ function ChannelEditor(props: {
   }
   const applyComfyWorkflow = (): void => {
     const text = comfyWorkflowDraft.trim()
-    if (text !== '') {
-      try {
-        const parsed: unknown = JSON.parse(text)
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('object required')
-      } catch {
-        setComfyWorkflowInvalid(true)
-        return
-      }
+    if (text !== '' && !validateComfyWorkflowDraft(text).ok) {
+      setComfyWorkflowInvalid(true)
+      return
     }
     props.onPatch({ comfyWorkflow: text === '' ? undefined : text })
     setComfyWorkflowDraft(text)
     setComfyWorkflowInvalid(false)
+  }
+  const selectComfyLibrary = (id: string): void => {
+    setComfyLibraryId(id)
+    setComfyLibraryStatus('')
+    const template = comfyLibrary.find(item => item.id === id)
+    if (template === undefined) return
+    try {
+      setComfyWorkflowDraft(JSON.stringify(JSON.parse(template.workflow), null, 2))
+    } catch {
+      setComfyWorkflowDraft(template.workflow)
+    }
+    setComfyLibraryName(template.name)
+    setComfyLibraryDescription(template.description)
+    setComfyWorkflowInvalid(false)
+    setComfyPreset('')
+  }
+  const saveComfyLibrary = (): void => {
+    const name = comfyLibraryName.trim()
+    if (name === '') {
+      setComfyLibraryStatus('nameRequired')
+      return
+    }
+    const checked = validateComfyWorkflowDraft(comfyWorkflowDraft)
+    if (!checked.ok) {
+      setComfyLibraryStatus('invalidWorkflow')
+      setComfyWorkflowInvalid(true)
+      return
+    }
+    const id = comfyLibraryId === '' ? newComfyWorkflowId() : comfyLibraryId
+    const next = upsertComfyWorkflowTemplate(comfyLibrary, {
+      id,
+      name,
+      description: comfyLibraryDescription.trim(),
+      workflow: JSON.stringify(checked.workflow),
+    }, Date.now())
+    try {
+      setComfyLibrary(saveComfyWorkflowLibrary(window.localStorage, next))
+      setComfyLibraryId(id)
+      setComfyLibraryName(name)
+      setComfyLibraryStatus('saved')
+    } catch {
+      setComfyLibraryStatus('error')
+    }
+  }
+  const deleteComfyLibrary = (): void => {
+    if (comfyLibraryId === '') return
+    try {
+      setComfyLibrary(saveComfyWorkflowLibrary(window.localStorage, removeComfyWorkflowTemplate(comfyLibrary, comfyLibraryId)))
+      setComfyLibraryId('')
+      setComfyLibraryName('')
+      setComfyLibraryDescription('')
+      setComfyLibraryStatus('deleted')
+    } catch {
+      setComfyLibraryStatus('error')
+    }
   }
   const [keyDraft, setKeyDraft] = useState('')
   const [candidates, setCandidates] = useState<string[] | null>(null)
@@ -2150,6 +2214,59 @@ function ChannelEditor(props: {
           </p>
           <button type="button" className={css.addModel} disabled={!props.writable || comfyWorkflowDraft === initialComfyWorkflow}
             onClick={applyComfyWorkflow}>{t('channels.comfyWorkflowApply')}</button>
+          <div className={css.comfyLibrary}>
+            <label className={css.label} htmlFor="dsh-imagegen-comfy-library">{t('channels.comfyLibrary')}</label>
+            <Select
+              id="dsh-imagegen-comfy-library"
+              className={css.select}
+              value={comfyLibraryId}
+              disabled={!props.writable}
+              onChange={selectComfyLibrary}
+            >
+              <option value="">{t('channels.comfyLibraryPlaceholder')}</option>
+              {comfyLibrary.map(item => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </Select>
+            <p className={css.fieldHint}>{t('channels.comfyLibraryHint')}</p>
+            <input
+              className={css.input}
+              type="text"
+              aria-label={t('channels.comfyLibraryName')}
+              placeholder={t('channels.comfyLibraryName')}
+              disabled={!props.writable}
+              value={comfyLibraryName}
+              onChange={event => { setComfyLibraryName(event.target.value); setComfyLibraryStatus('') }}
+            />
+            <input
+              className={css.input}
+              type="text"
+              aria-label={t('channels.comfyLibraryDescription')}
+              placeholder={t('channels.comfyLibraryDescription')}
+              disabled={!props.writable}
+              value={comfyLibraryDescription}
+              onChange={event => { setComfyLibraryDescription(event.target.value); setComfyLibraryStatus('') }}
+            />
+            <div className={css.comfyLibraryActions}>
+              <button type="button" className={css.addModel} disabled={!props.writable} onClick={saveComfyLibrary}>
+                {t('channels.comfyLibrarySave')}
+              </button>
+              <button type="button" className={css.addModel} disabled={!props.writable || comfyLibraryId === ''} onClick={deleteComfyLibrary}>
+                {t('channels.comfyLibraryDelete')}
+              </button>
+            </div>
+            {comfyLibraryStatus === '' ? null : (
+              <p className={css.fieldHint} role={comfyLibraryStatus === 'saved' || comfyLibraryStatus === 'deleted' ? 'status' : 'alert'}>
+                {t(({
+                  saved: 'channels.comfyLibrarySaved',
+                  deleted: 'channels.comfyLibraryDeleted',
+                  nameRequired: 'channels.comfyLibraryNameRequired',
+                  invalidWorkflow: 'channels.comfyLibraryInvalid',
+                  error: 'channels.comfyLibraryError',
+                } as Record<string, ImageGenKey>)[comfyLibraryStatus] ?? 'channels.comfyLibraryError')}
+              </p>
+            )}
+          </div>
         </details> : null}
         {imageProtocol ? <details className={css.editorField}>
           <summary className={css.inlineDisclosure}>{t('channels.extraBody')}</summary>

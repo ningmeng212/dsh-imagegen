@@ -11,7 +11,7 @@ import {
 } from '../src/client/share-template-market.ts'
 import { parseShareBundle, planShareBundleImport, shareBundleToJson } from '../src/client/share-bundle.ts'
 
-const allExistingEmpty = { recipes: [], brandKits: [], characterCards: [] }
+const allExistingEmpty = { recipes: [], brandKits: [], characterCards: [], comfyWorkflows: [] }
 
 test('catalog packs are unique, valid share bundles with checksums', () => {
   assert.ok(SHARE_TEMPLATE_PACKS.length >= 5)
@@ -21,15 +21,20 @@ test('catalog packs are unique, valid share bundles with checksums', () => {
     ids.add(pack.id)
     assert.ok(SHARE_TEMPLATE_CATEGORIES.includes(pack.category))
     const summary = templatePackSummary(pack)
-    assert.ok(summary.recipes >= 2, `${pack.id} needs starter recipes`)
-    assert.ok(pack.bundle.recipes.some(recipe => recipe.name === pack.primaryRecipeName), `${pack.id} primary recipe missing`)
+    assert.ok(summary.recipes >= 2 || summary.workflows > 0, `${pack.id} needs starter resources`)
+    if (summary.recipes > 0) {
+      assert.ok(pack.bundle.recipes.some(recipe => recipe.name === pack.primaryRecipeName), `${pack.id} primary recipe missing`)
+    } else {
+      assert.equal(pack.primaryRecipeName, '')
+      assert.ok(pack.bundle.comfyWorkflows.length > 0, `${pack.id} needs workflows`)
+    }
     for (const recipe of pack.bundle.recipes) {
       assert.ok(isSupportedTemplateRecipe({ ...recipe, id: 'x', version: 1, mode: 'text', model: '', channelId: '', n: 1, detail: '', references: [], createdAt: 1, updatedAt: 1 }), `${recipe.name} uses unsupported options`)
       assert.equal(recipe.references.length, 0)
       assert.ok(recipe.prompt.length > 40)
     }
     const parsed = parseShareBundle(shareBundleToJson(pack.bundle))
-    assert.deepEqual(parsed.skipped, { recipes: 0, brandKits: 0, characterCards: 0 })
+    assert.deepEqual(parsed.skipped, { recipes: 0, brandKits: 0, characterCards: 0, comfyWorkflows: 0 })
     assert.equal(parsed.migratedFrom, undefined)
     assert.equal(parsed.bundle.checksum, pack.bundle.checksum)
   }
@@ -42,6 +47,7 @@ test('applying a pack to an empty profile plans all resources', () => {
   assert.equal(plan.recipes.updates.length, 0)
   assert.equal(plan.brandKits.additions, pack.bundle.brandKits.length)
   assert.equal(plan.characterCards.additions, pack.bundle.characterCards.length)
+  assert.equal(plan.comfyWorkflows.additions, pack.bundle.comfyWorkflows.length)
   assert.equal(plan.recipes.overLimit, 0)
   // New recipes must not carry the market's stable id; the host assigns one.
   assert.ok(plan.recipes.creates.every(recipe => recipe.id === undefined))
@@ -88,4 +94,12 @@ test('custom template packs can be built from share bundles and searched by lite
   const fallback = templatePackFromBundle(source.bundle)
   assert.equal(fallback.title, source.bundle.recipes[0].name)
   assert.equal(templatePackFromBundle({ ...source.bundle, recipes: [] }), undefined)
+
+  const workflowPack = SHARE_TEMPLATE_PACKS.find(pack => pack.category === 'workflow')
+  assert.ok(workflowPack)
+  const workflowOnly = templatePackFromBundle(workflowPack.bundle)
+  assert.ok(workflowOnly)
+  assert.equal(workflowOnly.primaryRecipeName, '')
+  assert.equal(workflowOnly.bundle.comfyWorkflows.length, workflowPack.bundle.comfyWorkflows.length)
+  assert.equal(templatePackFromBundle({ ...workflowPack.bundle, comfyWorkflows: [] }), undefined)
 })

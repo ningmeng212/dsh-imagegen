@@ -32,6 +32,64 @@ export const COMFYUI_WORKFLOW_PLACEHOLDERS = [
 
 export type ComfyUiWorkflowPlaceholder = (typeof COMFYUI_WORKFLOW_PLACEHOLDERS)[number]
 
+export const COMFYUI_WORKFLOW_LIMITS = {
+  workflows: 30,
+  workflowChars: 200_000,
+  nameChars: 60,
+  descriptionChars: 200,
+} as const
+
+export type ComfyUiWorkflowValidation =
+  | { ok: true; workflow: Record<string, unknown>; placeholders: string[] }
+  | { ok: false; code: 'invalid-json' | 'not-object' | 'empty' | 'unsupported-placeholder'; placeholder?: string }
+
+/**
+ * Validate an API-format ComfyUI workflow before it is stored or shared.
+ * Unknown {{placeholders}} are rejected because silently leaving them in the
+ * graph would send literal text to ComfyUI instead of a runtime value.
+ */
+export function validateComfyUiWorkflow(template: string): ComfyUiWorkflowValidation {
+  const text = template.trim()
+  if (text === '') return { ok: false, code: 'empty' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { ok: false, code: 'invalid-json' }
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, code: 'not-object' }
+  }
+  const workflow = parsed as Record<string, unknown>
+  if (Object.keys(workflow).length === 0) return { ok: false, code: 'empty' }
+  const placeholders = new Set<string>()
+  let unsupported: string | undefined
+  const token = /\{\{\s*([^{}]*?)\s*\}\}/g
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      for (const match of value.matchAll(token)) {
+        const key = match[1]!.trim()
+        if ((COMFYUI_WORKFLOW_PLACEHOLDERS as readonly string[]).includes(key)) {
+          placeholders.add(key)
+        } else if (unsupported === undefined) {
+          unsupported = key
+        }
+      }
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    if (value !== null && typeof value === 'object') {
+      for (const item of Object.values(value as Record<string, unknown>)) visit(item)
+    }
+  }
+  visit(workflow)
+  if (unsupported !== undefined) return { ok: false, code: 'unsupported-placeholder', placeholder: unsupported }
+  return { ok: true, workflow, placeholders: [...placeholders].sort() }
+}
+
 /** Normalize a ComfyUI URL to the instance root. */
 export function comfyUiBaseUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim()
