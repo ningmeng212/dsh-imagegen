@@ -2,23 +2,34 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MAX_TEMPLATE_SUBSCRIPTIONS,
+  TEMPLATE_SUBSCRIPTION_AUTO_CHECK_KEY,
   TEMPLATE_SUBSCRIPTIONS_KEY,
   TemplateSubscriptionError,
   cacheSubscriptionBundle,
+  countSubscriptionUpdates,
   getCachedSubscriptionBundle,
+  loadTemplateSubscriptionAutoCheck,
   loadTemplateSubscriptionCache,
   loadTemplateSubscriptions,
+  markSubscriptionNotified,
   markSubscriptionImported,
   normalizeTemplateSubscriptionUrl,
   recordSubscriptionCheck,
   recordSubscriptionError,
   removeCachedSubscriptionBundle,
   removeTemplateSubscription,
+  saveTemplateSubscriptionAutoCheck,
   saveTemplateSubscriptions,
   subscriptionChecksum,
+  subscriptionIsDueForCheck,
   subscriptionNameFromUrl,
+  subscriptionNeedsNotification,
+  subscriptionsDueForAutoCheck,
   upsertTemplateSubscription,
 } from '../src/client/template-subscriptions.ts'
+import { runTemplateSubscriptionAutoCheck } from '../src/client/template-subscription-auto-check.ts'
+import { SHARE_TEMPLATE_PACKS } from '../src/client/share-template-market.ts'
+import { shareBundleToJson } from '../src/client/share-bundle.ts'
 
 function memoryStorage() {
   const values = new Map()
@@ -134,4 +145,119 @@ test('removing a subscription keeps other sources', () => {
   const next = removeTemplateSubscription(list, 'https://example.com/a.json')
   assert.deepEqual(next.map(item => item.id), ['https://example.com/b.json'])
   assert.equal(subscriptionNameFromUrl('https://example.com/a/b/my%20pack.json'), 'my pack')
+})
+
+test('auto-check settings normalize, clamp, persist, and tolerate bad data', () => {
+  const storage = memoryStorage()
+  assert.deepEqual(loadTemplateSubscriptionAutoCheck(storage), { enabled: true, intervalHours: 6 })
+  assert.equal(saveTemplateSubscriptionAutoCheck(storage, { enabled: false, intervalHours: 0 }), true)
+  assert.deepEqual(loadTemplateSubscriptionAutoCheck(storage), { enabled: false, intervalHours: 1 })
+  assert.equal(saveTemplateSubscriptionAutoCheck(storage, { enabled: true, intervalHours: 999 }), true)
+  assert.deepEqual(loadTemplateSubscriptionAutoCheck(storage), { enabled: true, intervalHours: 168 })
+  storage.setItem(TEMPLATE_SUBSCRIPTION_AUTO_CHECK_KEY, '{bad')
+  assert.deepEqual(loadTemplateSubscriptionAutoCheck(storage), { enabled: true, intervalHours: 6 })
+})
+
+test('subscription due checks honor interval and auto-check switch', () => {
+  const now = 1_000_000
+  const base = upsertTemplateSubscription([], 'https://example.com/pack.json', now).subscription
+  assert.equal(subscriptionIsDueForCheck(base, now, 6), true)
+  const checked = recordSubscriptionCheck(base, 'aaa', now)
+  assert.equal(subscriptionIsDueForCheck(checked, now + 6 * 60 * 60 * 1000 - 1, 6), false)
+  assert.equal(subscriptionIsDueForCheck(checked, now + 6 * 60 * 60 * 1000, 6), true)
+  assert.deepEqual(subscriptionsDueForAutoCheck([checked], now + 7 * 60 * 60 * 1000, { enabled: false, intervalHours: 6 }), [])
+  assert.equal(subscriptionsDueForAutoCheck([checked], now + 7 * 60 * 60 * 1000, { enabled: true, intervalHours: 6 }).length, 1)
+})
+
+test('auto-check caches bundles, announces updates once, and records failures', async () => {
+  const storage = memoryStorage()
+  let now = 5_000_000
+  const firstPack = SHARE_TEMPLATE_PACKS[0]
+  const secondPack = SHARE_TEMPLATE_PACKS[1]
+  assert.ok(firstPack !== undefined && secondPack !== undefined)
+  const firstJson = shareBundleToJson(firstPack.bundle)
+  const secondJson = shareBundleToJson(secondPack.bundle)
+  assert.notEqual(firstPack.bundle.checksum, secondPack.bundle.checksum)
+
+  assert.equal(saveTemplateSubscriptionAutoCheck(storage, { enabled: true, intervalHours: 1 }), true)
+  const subscription = upsertTemplateSubscription([], 'https://example.com/pack.json', now).subscription
+  saveTemplateSubscriptions(storage, [subscription])
+
+  const notifications = []
+  const calls = []
+  const first = await runTemplateSubscriptionAutoCheck({
+    storage,
+    now: () => now,
+    fetchText: async url => {
+      calls.push(url)
+      return firstJson
+    },
+    notify: update => { notifications.push(update) },
+  })
+  assert.equal(first.checked, 1)
+  assert.equal(first.updates, 1)
+  assert.equal(first.failed, 0)
+  assert.equal(notifications.length, 1)
+  assert.equal(notifications[0]?.checksum, firstPack.bundle.checksum)
+  assert.equal(getCachedSubscriptionBundle(storage, subscription.id), firstJson)
+  const [saved] = loadTemplateSubscriptions(storage)
+  assert.equal(saved?.status, 'update')
+  assert.equal(saved?.lastSeenChecksum, firstPack.bundle.checksum)
+  assert.equal(saved?.notifiedChecksum, firstPack.bundle.checksum)
+  assert.equal(countSubscriptionUpdates(loadTemplateSubscriptions(storage)), 1)
+  assert.equal(subscriptionNeedsNotification(saved, firstPack.bundle.checksum), false)
+  assert.equal(markSubscriptionNotified(saved, 'other').notifiedChecksum, 'other')
+
+  const skipped = await runTemplateSubscriptionAutoCheck({
+    storage,
+    now: () => now,
+    fetchText: async () => { throw new Error('should not fetch before the interval') },
+  })
+  assert.equal(skipped.checked, 0)
+  assert.equal(calls.length, 1)
+
+  now += 2 * 60 * 60 * 1000
+  const second = await runTemplateSubscriptionAutoCheck({
+    storage,
+    now: () => now,
+    fetchText: async () => secondJson,
+    notify: update => { notifications.push(update) },
+  })
+  assert.equal(second.checked, 1)
+  assert.equal(second.updates, 1)
+  assert.equal(notifications.length, 2)
+  assert.equal(notifications[1]?.checksum, secondPack.bundle.checksum)
+  assert.equal(getCachedSubscriptionBundle(storage, subscription.id), secondJson)
+
+  now += 2 * 60 * 60 * 1000
+  const repeated = await runTemplateSubscriptionAutoCheck({
+    storage,
+    now: () => now,
+    fetchText: async () => secondJson,
+    notify: update => { notifications.push(update) },
+  })
+  assert.equal(repeated.checked, 1)
+  assert.equal(repeated.updates, 1)
+  assert.equal(notifications.length, 2)
+
+  now += 2 * 60 * 60 * 1000
+  const failed = await runTemplateSubscriptionAutoCheck({
+    storage,
+    now: () => now,
+    fetchText: async () => { throw new Error('offline') },
+  })
+  assert.equal(failed.checked, 0)
+  assert.equal(failed.failed, 1)
+  const [errored] = loadTemplateSubscriptions(storage)
+  assert.equal(errored?.status, 'error')
+  assert.equal(errored?.error, 'offline')
+
+  assert.equal(saveTemplateSubscriptionAutoCheck(storage, { enabled: false, intervalHours: 1 }), true)
+  const disabled = await runTemplateSubscriptionAutoCheck({
+    storage,
+    now: () => now,
+    fetchText: async () => { throw new Error('should not fetch while disabled') },
+  })
+  assert.equal(disabled.checked, 0)
+  assert.equal(disabled.notifications.length, 0)
 })

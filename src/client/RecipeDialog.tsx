@@ -17,6 +17,8 @@ interface RecipeDialogProps {
   onApply: (recipe: ImageRecipe) => void
   /** Open the curated template market from the recipe library. */
   onOpenMarket?: () => void
+  /** Number of subscribed template packs with a cached update. */
+  marketUpdateCount?: number
   onClose: () => void
 }
 
@@ -142,7 +144,7 @@ export function RecipeDialog(props: RecipeDialogProps) {
           <div className={css.topActions}>
             {props.onOpenMarket === undefined ? null : (
               <button type="button" className={css.secondary} onClick={() => { props.onClose(); props.onOpenMarket?.() }}>
-                {tt('shareMarket.title')}
+                {tt('shareMarket.title')}{props.marketUpdateCount !== undefined && props.marketUpdateCount > 0 ? ` (${props.marketUpdateCount})` : ''}
               </button>
             )}
             <button type="button" className={css.close} aria-label={tt('preview.close')} onClick={props.onClose}><X size={20} /></button>

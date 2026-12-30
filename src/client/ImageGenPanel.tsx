@@ -36,6 +36,8 @@ import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
 import { CharacterCardDialog } from './CharacterCardDialog.tsx'
 import { TemplateMarketDialog } from './TemplateMarketDialog.tsx'
+import { countSubscriptionUpdates, loadTemplateSubscriptions, TEMPLATE_SUBSCRIPTIONS_EVENT } from './template-subscriptions.ts'
+import { runTemplateSubscriptionAutoCheck } from './template-subscription-auto-check.ts'
 import { appendCharacterPrompt } from './character-card.ts'
 import { DemoImagesDialog } from './DemoImagesDialog.tsx'
 import { appendBrandPrompt } from './brand-kit.ts'
@@ -1433,6 +1435,7 @@ export function ImageGenPanel(props: {
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [recipeOpen, setRecipeOpen] = useState(false)
   const [templateMarketOpen, setTemplateMarketOpen] = useState(false)
+  const [subscriptionUpdateCount, setSubscriptionUpdateCount] = useState(() => countSubscriptionUpdates(loadTemplateSubscriptions(window.localStorage)))
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [complianceOpen, setComplianceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
@@ -2152,6 +2155,52 @@ export function ImageGenPanel(props: {
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [api])
+
+  useEffect(() => {
+    if (!active) return
+    let disposed = false
+    let checking = false
+    const refreshCount = (): void => {
+      if (!disposed) setSubscriptionUpdateCount(countSubscriptionUpdates(loadTemplateSubscriptions(window.localStorage)))
+    }
+    const run = (): void => {
+      if (disposed || checking || document.visibilityState === 'hidden') return
+      if (loadTemplateSubscriptions(window.localStorage).length === 0) return
+      checking = true
+      void runTemplateSubscriptionAutoCheck({
+        storage: window.localStorage,
+        notify: update => {
+          if (!notifyEnabled) return
+          showCompletionNotification(
+            `template-subscription-${update.subscription.id}`,
+            tt('shareMarket.autoUpdateTitle'),
+            tt('shareMarket.autoUpdateBody', { name: update.subscription.name }),
+          )
+        },
+      }).then(result => {
+        if (disposed) return
+        refreshCount()
+        if (result.checked > 0 && result.updates > 0) {
+          setGalleryMessage(tt('shareMarket.autoUpdated', { checked: result.checked, updates: result.updates }))
+          if (galleryMessageTimer.current !== undefined) window.clearTimeout(galleryMessageTimer.current)
+          galleryMessageTimer.current = window.setTimeout(() => { setGalleryMessage(null) }, 3500)
+        }
+      }).catch(() => { /* background checks stay quiet; the next run retries */ }).finally(() => { checking = false })
+    }
+    refreshCount()
+    run()
+    const timer = window.setInterval(run, 10 * 60 * 1000)
+    const onVisibility = (): void => { if (document.visibilityState === 'visible') run() }
+    const onSubscriptions = (): void => { refreshCount() }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener(TEMPLATE_SUBSCRIPTIONS_EVENT, onSubscriptions)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener(TEMPLATE_SUBSCRIPTIONS_EVENT, onSubscriptions)
+    }
+  }, [active, notifyEnabled])
 
   useEffect(() => {
     if (!updateOpen) return
@@ -3803,7 +3852,7 @@ export function ImageGenPanel(props: {
     { id: 'workspace-ecommerce', group: tt('commandPalette.group.navigate'), label: tt('ecommerce.title'), keywords: 'ecommerce product set', run: () => { setWorkspace('ecommerce') } },
     { id: 'open-templates', group: tt('commandPalette.group.open'), label: tt('templates.title'), keywords: 'template prompt library', run: () => { setLibraryOpen(true) } },
     { id: 'open-recipes', group: tt('commandPalette.group.open'), label: tt('recipes.open'), keywords: 'recipe preset', run: () => { setRecipeOpen(true) } },
-    { id: 'open-template-market', group: tt('commandPalette.group.open'), label: tt('shareMarket.title'), keywords: 'template market preset recipe brand character', run: () => { setTemplateMarketOpen(true) } },
+    { id: 'open-template-market', group: tt('commandPalette.group.open'), label: `${tt('shareMarket.title')}${subscriptionUpdateCount > 0 ? ` (${subscriptionUpdateCount})` : ''}`, keywords: 'template market preset recipe brand character', run: () => { setTemplateMarketOpen(true) } },
     { id: 'open-stats', group: tt('commandPalette.group.open'), label: tt('stats.title'), keywords: 'stats leaderboard statistics', disabled: !historyReady, run: () => { setStatsOpen(true) } },
     { id: 'open-usage', group: tt('commandPalette.group.open'), label: tt('usage.title'), keywords: 'cost usage billing', run: () => { setCostOpen(true) } },
     { id: 'open-trash', group: tt('commandPalette.group.open'), label: tt('trash.open'), keywords: 'trash deleted restore', run: () => { setTrashOpen(true) } },
@@ -5920,6 +5969,7 @@ export function ImageGenPanel(props: {
           draft={recipeDraft}
           onApply={applyRecipe}
           onOpenMarket={() => { setTemplateMarketOpen(true) }}
+          marketUpdateCount={subscriptionUpdateCount}
           onClose={() => { setRecipeOpen(false) }}
         />
       ) : null}

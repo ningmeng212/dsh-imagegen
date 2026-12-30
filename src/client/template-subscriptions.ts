@@ -8,9 +8,19 @@ import { ShareBundleError, parseShareBundleUrl } from './share-bundle.ts'
 
 export const TEMPLATE_SUBSCRIPTIONS_KEY = 'dsh-imagegen.template-subscriptions.v1'
 export const TEMPLATE_SUBSCRIPTION_CACHE_KEY = 'dsh-imagegen.template-subscription-cache.v1'
+export const TEMPLATE_SUBSCRIPTION_AUTO_CHECK_KEY = 'dsh-imagegen.template-subscription-auto-check.v1'
 export const MAX_TEMPLATE_SUBSCRIPTIONS = 20
+export const DEFAULT_TEMPLATE_SUBSCRIPTION_AUTO_CHECK_HOURS = 6
+export const MIN_TEMPLATE_SUBSCRIPTION_AUTO_CHECK_HOURS = 1
+export const MAX_TEMPLATE_SUBSCRIPTION_AUTO_CHECK_HOURS = 168
+export const TEMPLATE_SUBSCRIPTIONS_EVENT = 'dsh-imagegen:template-subscriptions'
 
 export type TemplateSubscriptionStatus = 'never' | 'latest' | 'update' | 'error'
+
+export interface TemplateSubscriptionAutoCheck {
+  enabled: boolean
+  intervalHours: number
+}
 
 export interface TemplateSubscription {
   /** Normalized URL, stable across sessions. */
@@ -22,6 +32,8 @@ export interface TemplateSubscription {
   lastImportedAt?: number
   lastSeenChecksum?: string
   importedChecksum?: string
+  /** Checksum already announced to the user, so a background check notifies once. */
+  notifiedChecksum?: string
   status: TemplateSubscriptionStatus
   error?: string
 }
@@ -51,6 +63,49 @@ function finite(value: unknown): number | undefined {
 
 function statusOf(value: unknown): TemplateSubscriptionStatus {
   return value === 'latest' || value === 'update' || value === 'error' ? value : 'never'
+}
+
+export function normalizeTemplateSubscriptionAutoCheck(value: unknown): TemplateSubscriptionAutoCheck {
+  const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const rawHours = finite(record.intervalHours) ?? DEFAULT_TEMPLATE_SUBSCRIPTION_AUTO_CHECK_HOURS
+  const intervalHours = Math.min(
+    MAX_TEMPLATE_SUBSCRIPTION_AUTO_CHECK_HOURS,
+    Math.max(MIN_TEMPLATE_SUBSCRIPTION_AUTO_CHECK_HOURS, Math.round(rawHours)),
+  )
+  return {
+    enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
+    intervalHours,
+  }
+}
+
+export function loadTemplateSubscriptionAutoCheck(storage: KeyValueStorage): TemplateSubscriptionAutoCheck {
+  try {
+    return normalizeTemplateSubscriptionAutoCheck(JSON.parse(storage.getItem(TEMPLATE_SUBSCRIPTION_AUTO_CHECK_KEY) ?? '{}'))
+  } catch {
+    return normalizeTemplateSubscriptionAutoCheck(undefined)
+  }
+}
+
+export function saveTemplateSubscriptionAutoCheck(
+  storage: KeyValueStorage,
+  settings: TemplateSubscriptionAutoCheck,
+): boolean {
+  try {
+    storage.setItem(TEMPLATE_SUBSCRIPTION_AUTO_CHECK_KEY, JSON.stringify(normalizeTemplateSubscriptionAutoCheck(settings)))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Broadcast a storage change so the studio badge and open dialog stay in sync. */
+export function dispatchTemplateSubscriptionsChanged(): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+  try {
+    window.dispatchEvent(new Event(TEMPLATE_SUBSCRIPTIONS_EVENT))
+  } catch {
+    // Runtime without DOM events: the next focus/check will refresh state.
+  }
 }
 
 /** Human-readable default name derived from the URL path. */
@@ -105,11 +160,13 @@ export function loadTemplateSubscriptions(storage: KeyValueStorage): TemplateSub
     const lastImportedAt = finite(record.lastImportedAt)
     const lastSeenChecksum = text(record.lastSeenChecksum)
     const importedChecksum = text(record.importedChecksum)
+    const notifiedChecksum = text(record.notifiedChecksum)
     const error = text(record.error)
     if (lastCheckedAt !== undefined) subscription.lastCheckedAt = lastCheckedAt
     if (lastImportedAt !== undefined) subscription.lastImportedAt = lastImportedAt
     if (lastSeenChecksum !== undefined) subscription.lastSeenChecksum = lastSeenChecksum
     if (importedChecksum !== undefined) subscription.importedChecksum = importedChecksum
+    if (notifiedChecksum !== undefined) subscription.notifiedChecksum = notifiedChecksum
     if (error !== undefined) subscription.error = error
     result.push(subscription)
     if (result.length >= MAX_TEMPLATE_SUBSCRIPTIONS) break
@@ -235,6 +292,7 @@ export function markSubscriptionImported(
     lastImportedAt: now,
     lastSeenChecksum: checksum,
     importedChecksum: checksum,
+    notifiedChecksum: undefined,
     status: 'latest',
     error: undefined,
   }
@@ -244,6 +302,38 @@ export function subscriptionChecksum(subscription: TemplateSubscription): string
   return subscription.lastSeenChecksum ?? subscription.importedChecksum
 }
 
+/** True when a background check may announce this update checksum to the user. */
+export function subscriptionNeedsNotification(subscription: TemplateSubscription, checksum: string): boolean {
+  return subscription.status === 'update' && subscription.notifiedChecksum !== checksum
+}
+
+export function markSubscriptionNotified(subscription: TemplateSubscription, checksum: string): TemplateSubscription {
+  return { ...subscription, notifiedChecksum: checksum }
+}
+
 export function subscriptionHasUpdate(subscription: TemplateSubscription): boolean {
   return subscription.status === 'update'
+}
+
+export function countSubscriptionUpdates(subscriptions: readonly TemplateSubscription[]): number {
+  return subscriptions.filter(subscriptionHasUpdate).length
+}
+
+/** A never-checked subscription is immediately due; checked ones become due after the interval. */
+export function subscriptionIsDueForCheck(
+  subscription: TemplateSubscription,
+  now: number,
+  intervalHours: number,
+): boolean {
+  const intervalMs = Math.max(1, intervalHours) * 60 * 60 * 1000
+  return subscription.lastCheckedAt === undefined || now - subscription.lastCheckedAt >= intervalMs
+}
+
+export function subscriptionsDueForAutoCheck(
+  subscriptions: readonly TemplateSubscription[],
+  now: number,
+  settings: TemplateSubscriptionAutoCheck,
+): TemplateSubscription[] {
+  if (!settings.enabled) return []
+  return subscriptions.filter(subscription => subscriptionIsDueForCheck(subscription, now, settings.intervalHours))
 }
