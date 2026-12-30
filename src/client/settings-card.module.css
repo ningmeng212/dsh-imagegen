@@ -400,6 +400,8 @@
 
 .addModel:hover:not(:disabled) { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .addModel:disabled { opacity: 0.45; cursor: default; }
+.comfyLibrary { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.comfyLibraryActions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .extraBodyPresets {
   display: flex;
