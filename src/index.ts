@@ -1394,6 +1394,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
       name: 'plugin:dsh-imagegen',
       order: SECTION_ORDER,
       text: guidanceFor(value.channels, value.defaultChannelId, value.defaultModel),
+      interpolate: false,
     })
   }
 
