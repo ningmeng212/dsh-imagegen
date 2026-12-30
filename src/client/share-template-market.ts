@@ -14,15 +14,20 @@ import type { BrandKit } from './brand-kit.ts'
 import type { CharacterCard } from './character-card.ts'
 import { GENERATION_QUALITIES, GENERATION_SIZES } from './generation-settings.ts'
 
-export const SHARE_TEMPLATE_CATEGORIES = ['ecommerce', 'social', 'character', 'brand', 'illustration'] as const
+export const SHARE_TEMPLATE_CATEGORIES = ['ecommerce', 'social', 'character', 'brand', 'illustration', 'custom'] as const
 export type ShareTemplateCategory = typeof SHARE_TEMPLATE_CATEGORIES[number]
 export type ShareTemplateFilter = 'all' | ShareTemplateCategory
 
 export interface ShareTemplatePack {
   id: string
   category: ShareTemplateCategory
-  titleKey: string
-  descriptionKey: string
+  /** Translation key for built-in packs; custom packs use literal title/description. */
+  titleKey?: string
+  descriptionKey?: string
+  title?: string
+  description?: string
+  /** True for user-imported template bundles. */
+  custom?: boolean
   /** CSS background used for the card banner; purely presentational. */
   accent: string
   /** Recipe name that is applied to the studio after the pack is imported. */
@@ -170,6 +175,39 @@ export const SHARE_TEMPLATE_PACKS: readonly ShareTemplatePack[] = [
   ),
 ]
 
+export function shareTemplatePackTitle(pack: ShareTemplatePack, localize: (key: string) => string = key => key): string {
+  return pack.title ?? (pack.titleKey === undefined ? pack.id : localize(pack.titleKey))
+}
+
+export function shareTemplatePackDescription(pack: ShareTemplatePack, localize: (key: string) => string = key => key): string {
+  return pack.description ?? (pack.descriptionKey === undefined ? '' : localize(pack.descriptionKey))
+}
+
+/**
+ * Turn an imported share bundle into a one-off custom template pack. The
+ * first recipe is applied as the primary recipe; callers reject bundles
+ * without any recipes so the market's apply flow always has a recipe to load.
+ */
+export function templatePackFromBundle(
+  bundle: ShareBundle,
+  options: { title?: string; description?: string; accent?: string } = {},
+): ShareTemplatePack | undefined {
+  const primary = bundle.recipes[0]
+  if (primary === undefined) return undefined
+  const title = options.title?.trim() || primary.name.trim() || 'Custom template'
+  const description = options.description?.trim() || primary.prompt.trim().replace(/\s+/g, ' ').slice(0, 160)
+  return {
+    id: `custom-${(bundle.checksum || primary.id || 'bundle').slice(0, 16)}`,
+    category: 'custom',
+    title,
+    description,
+    accent: options.accent ?? 'linear-gradient(135deg, #dbeafe 0%, #93c5fd 50%, #1e3a8a 100%)',
+    primaryRecipeName: primary.name,
+    bundle,
+    custom: true,
+  }
+}
+
 /** Pure catalog filter used by the dialog and unit tests. `localize` lets the
  *  search match translated titles/descriptions without coupling this module
  *  to the UI locale state. */
@@ -186,8 +224,8 @@ export function filterShareTemplatePacks(
     const haystack = [
       pack.id,
       pack.category,
-      localize(pack.titleKey),
-      localize(pack.descriptionKey),
+      shareTemplatePackTitle(pack, localize),
+      shareTemplatePackDescription(pack, localize),
       localize(`shareMarket.category.${pack.category}`),
       ...pack.bundle.recipes.map(item => item.name),
       ...pack.bundle.brandKits.map(item => item.name),

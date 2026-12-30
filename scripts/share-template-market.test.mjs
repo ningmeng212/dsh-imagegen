@@ -4,7 +4,9 @@ import {
   SHARE_TEMPLATE_CATEGORIES,
   SHARE_TEMPLATE_PACKS,
   filterShareTemplatePacks,
+  shareTemplatePackTitle,
   isSupportedTemplateRecipe,
+  templatePackFromBundle,
   templatePackSummary,
 } from '../src/client/share-template-market.ts'
 import { parseShareBundle, planShareBundleImport, shareBundleToJson } from '../src/client/share-bundle.ts'
@@ -67,4 +69,23 @@ test('catalog filter matches category, translated title and resource names', () 
   assert.deepEqual(filterShareTemplatePacks(SHARE_TEMPLATE_PACKS, 'Launch Key Visual', 'all').map(pack => pack.id), ['market-brand-launch'])
   assert.deepEqual(filterShareTemplatePacks(SHARE_TEMPLATE_PACKS, 'ecommerce.title', 'all', localize).map(pack => pack.id), ['market-ecommerce-studio'])
   assert.equal(filterShareTemplatePacks(SHARE_TEMPLATE_PACKS, 'does-not-exist', 'all').length, 0)
+})
+
+test('custom template packs can be built from share bundles and searched by literal title', () => {
+  const source = SHARE_TEMPLATE_PACKS[0]
+  const custom = templatePackFromBundle(source.bundle, { title: 'My Launch Pack', description: 'My custom description' })
+  assert.ok(custom)
+  assert.equal(custom.category, 'custom')
+  assert.equal(custom.custom, true)
+  assert.equal(custom.title, 'My Launch Pack')
+  assert.equal(custom.description, 'My custom description')
+  assert.equal(custom.primaryRecipeName, source.bundle.recipes[0].name)
+  assert.equal(custom.bundle.checksum, source.bundle.checksum)
+  assert.equal(shareTemplatePackTitle(custom), 'My Launch Pack')
+  assert.deepEqual(filterShareTemplatePacks([custom], 'my launch', 'all').map(pack => pack.id), [custom.id])
+  assert.deepEqual(filterShareTemplatePacks([custom], 'custom description', 'custom').map(pack => pack.id), [custom.id])
+
+  const fallback = templatePackFromBundle(source.bundle)
+  assert.equal(fallback.title, source.bundle.recipes[0].name)
+  assert.equal(templatePackFromBundle({ ...source.bundle, recipes: [] }), undefined)
 })
