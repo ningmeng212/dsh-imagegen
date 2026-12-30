@@ -27,6 +27,9 @@
 .searchRow { display: flex; }
 .input { flex: 1; min-width: 0; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font: inherit; }
 .categories { display: flex; gap: 6px; flex-wrap: wrap; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.importRow { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.importRow .input { flex: 1 1 220px; }
 .category { min-height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .categoryActive { border-color: var(--ink); background: var(--ink); color: #fff; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
@@ -45,6 +48,7 @@
 .primary:disabled, .secondary:disabled, .category:disabled { opacity: .5; cursor: default; }
 .empty { margin: 0; padding: 16px; border-radius: 10px; background: #faf2eb; color: var(--muted); text-align: center; font-size: 12px; }
 .error { margin: 0; padding: 8px 10px; border-radius: 9px; background: #fdecec; color: #8b1d1d; font-size: 12px; overflow-wrap: anywhere; }
+.notice { margin: 0; padding: 8px 10px; border-radius: 9px; background: #edf7ee; color: #245c2e; font-size: 12px; overflow-wrap: anywhere; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; }
 button { font: inherit; }
 @media (max-width: 520px) {
