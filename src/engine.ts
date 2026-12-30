@@ -15,7 +15,7 @@ import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFami
 import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, upstreamEditReferenceLimit, usesJsonGenerationEdits } from './edit-reference-policy.ts'
 import { validImageExtraBody, type ImageExtraBody } from './image-extra-body.ts'
 import { bodyByteLength, excerptOf, networkErrorFields, readResponseExcerpt, readResponseText, recordDiagnostic, type DiagnosticPhase } from './diagnostics-store.ts'
-import { buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiViewUrl, renderComfyUiWorkflow } from './comfyui.ts'
+import { buildComfyUiImg2ImgWorkflow, buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiViewUrl, renderComfyUiWorkflow } from './comfyui.ts'
 
 /** The upstream credentials the panel's settings card configures. */
 export interface UpstreamConfig {
@@ -1643,7 +1643,69 @@ function comfyUiHeaders(apiKey: string, withBody: boolean): Record<string, strin
   return headers
 }
 
-/** Submit one ComfyUI txt2img workflow, poll its history, then download the output. */
+/** Upload one data-URL reference image to ComfyUI and return its /input name. */
+async function uploadComfyUiImage(
+  baseUrl: string,
+  upstream: UpstreamConfig,
+  request: GenerateRequest,
+  signal?: AbortSignal,
+): Promise<string> {
+  const parsed = request.image === undefined ? undefined : parseDataUrl(request.image)
+  if (parsed === undefined) throw new ImageGenError('ComfyUI 图生图需要一张有效的参考图片', 'config-missing')
+  const bytes = Buffer.from(parsed.base64, 'base64')
+  if (bytes.byteLength === 0) throw new ImageGenError('ComfyUI 参考图片为空', 'config-missing')
+  const root = comfyUiBaseUrl(baseUrl)
+  const uploadUrl = `${root}/upload/image`
+  const extension = parsed.mime === 'image/jpeg' ? 'jpg' : parsed.mime === 'image/webp' ? 'webp' : 'png'
+  const filename = `dsh-imagegen-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`
+  const form = new FormData()
+  form.append('image', new Blob([bytes], { type: parsed.mime }), filename)
+  form.append('overwrite', 'true')
+  form.append('type', 'input')
+  const budget = requestSignal(signal, Math.min(upstreamTimeoutMs(request), 60_000))
+  try {
+    const context = attemptContext(upstream, request, 'generate', uploadUrl, 'POST', undefined, Date.now())
+    let response: Response
+    try {
+      response = await fetch(uploadUrl, { method: 'POST', headers: comfyUiHeaders(upstream.apiKey, false), body: form, signal: budget.signal })
+    } catch (error) {
+      const network = networkErrorFields(error)
+      const failure = isBudgetTimeout(error)
+        ? new ImageGenError('ComfyUI 参考图上传超时', 'upstream-timeout')
+        : signal?.aborted === true
+          ? new ImageGenError('任务已取消', 'cancelled')
+          : new ImageGenError(`无法上传参考图到 ComfyUI：${network.detail} · 请求地址 ${displayUrl(uploadUrl)}`, 'upstream-unreachable')
+      recordFailure(context, failure)
+      throw failure
+    }
+    const text = await readResponseText(response)
+    let payload: unknown
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      const failure = new ImageGenError(`ComfyUI 上传接口返回了非 JSON 响应（HTTP ${response.status}）`, 'upstream-invalid', response.status)
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: text })
+      throw failure
+    }
+    if (!response.ok) {
+      const failure = new ImageGenError(`${upstreamMessage(payload, response.status)}（HTTP ${response.status}）`, 'upstream-rejected', response.status)
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: text })
+      throw failure
+    }
+    const record = payload !== null && typeof payload === 'object' ? payload as Record<string, unknown> : {}
+    const name = typeof record.name === 'string' ? record.name.trim() : ''
+    if (name === '') {
+      const failure = new ImageGenError('ComfyUI 上传参考图后没有返回文件名', 'upstream-invalid', response.status)
+      recordFailure(context, failure, { status: response.status, bodyExcerpt: text })
+      throw failure
+    }
+    return name
+  } finally {
+    budget.dispose()
+  }
+}
+
+/** Submit one ComfyUI txt2img/img2img workflow, poll its history, then download the output. */
 async function requestOneComfyUiImage(
   baseUrl: string,
   upstream: UpstreamConfig,
@@ -1651,22 +1713,22 @@ async function requestOneComfyUiImage(
   signal?: AbortSignal,
 ): Promise<GeneratedImage[]> {
   const isAborted = (): boolean => signal?.aborted === true
-  if (request.mode === 'edit') {
-    throw new ImageGenError('本地 ComfyUI 基础通道当前仅支持文生图，请切回文生图模式', 'edit-unsupported')
-  }
   if (upstream.extraBody !== undefined && Object.keys(upstream.extraBody).length > 0) {
     throw new ImageGenError('本地 ComfyUI 渠道不支持额外请求参数', 'invalid-extra-image-body')
   }
   const model = wireModel(request)
   if (model.trim() === '') throw new ImageGenError('ComfyUI 渠道需要先检测并选择 checkpoint 模型', 'config-missing')
   const root = comfyUiBaseUrl(baseUrl)
+  const uploadedImage = request.mode === 'edit' ? await uploadComfyUiImage(root, upstream, request, signal) : ''
   const comfyWorkflow = upstream.comfyWorkflow?.trim() ?? ''
   let workflow: Record<string, unknown>
   if (comfyWorkflow === '') {
-    workflow = buildComfyUiWorkflow(request, model)
+    workflow = request.mode === 'edit'
+      ? buildComfyUiImg2ImgWorkflow(request, model, { image: uploadedImage })
+      : buildComfyUiWorkflow(request, model)
   } else {
     try {
-      workflow = renderComfyUiWorkflow(comfyWorkflow, request, model)
+      workflow = renderComfyUiWorkflow(comfyWorkflow, request, model, { image: uploadedImage, denoise: 0.65 })
     } catch (error) {
       throw new ImageGenError(`ComfyUI 自定义工作流无效：${error instanceof Error ? error.message : String(error)}`, 'invalid-comfyui-workflow')
     }
@@ -1819,7 +1881,7 @@ async function requestOneComfyUiImage(
   throw new ImageGenError(`ComfyUI 生成超时（${Math.round(Math.max(totalTimeoutMs, 60_000) / 1000)} 秒）`, 'upstream-timeout')
 }
 
-/** Run N parallel ComfyUI txt2img jobs and flatten the result. */
+/** Run N parallel ComfyUI jobs and flatten the result. */
 async function generateComfyUiImages(
   baseUrl: string,
   upstream: UpstreamConfig,

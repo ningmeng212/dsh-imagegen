@@ -4,7 +4,7 @@ import { generateImage } from '../src/engine.ts'
 import { listImageModels } from '../src/prompt-enhancer.ts'
 import { isChannelProtocolPreference, isComfyUiUrl, isLocalImageProtocol, resolveChannelProtocol } from '../src/protocol.ts'
 import { channelModelSupportsEdit, upstreamEditReferenceLimit } from '../src/edit-reference-policy.ts'
-import { buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiSize, renderComfyUiWorkflow } from '../src/comfyui.ts'
+import { COMFYUI_WORKFLOW_PRESETS, buildComfyUiImg2ImgWorkflow, buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiSize, renderComfyUiWorkflow } from '../src/comfyui.ts'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
 const upstream = { apiUrl: 'http://127.0.0.1:8188', apiKey: '', protocol: 'comfyui' }
@@ -73,7 +73,7 @@ test('ComfyUI txt2img submits a workflow, polls history and downloads /view', as
   assert.equal(result.images[0].mime, 'image/png')
 })
 
-test('ComfyUI model discovery reads CheckpointLoaderSimple and is text-to-image only', async t => {
+test('ComfyUI model discovery reads CheckpointLoaderSimple and supports single-reference edits', async t => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async url => {
     calls.push(String(url))
@@ -83,12 +83,48 @@ test('ComfyUI model discovery reads CheckpointLoaderSimple and is text-to-image 
   assert.deepEqual(calls, ['http://127.0.0.1:8188/object_info/CheckpointLoaderSimple'])
   assert.deepEqual(models, ['alpha.ckpt', 'zeta.safetensors'])
   const comfy = { apiUrl: 'http://127.0.0.1:8188', protocol: 'comfyui' }
-  assert.equal(channelModelSupportsEdit('sdxl-base.safetensors', comfy), false)
-  assert.equal(upstreamEditReferenceLimit('sdxl-base.safetensors', comfy), 0)
-  await assert.rejects(
-    generateImage(upstream, { ...request, mode: 'edit', image: `data:image/png;base64,${png}` }),
-    error => error.code === 'edit-too-many-references',
-  )
+  assert.equal(channelModelSupportsEdit('sdxl-base.safetensors', comfy), true)
+  assert.equal(upstreamEditReferenceLimit('sdxl-base.safetensors', comfy), 1)
+})
+
+test('ComfyUI img2img uploads one reference and uses the built-in img2img workflow', async t => {
+  const calls = []
+  let uploadForm
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const target = String(url)
+    calls.push({ url: target, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
+    if (target.endsWith('/upload/image')) { uploadForm = init?.body; return Response.json({ name: 'ref.png', subfolder: '', type: 'input' }) }
+    if (target.endsWith('/prompt')) return Response.json({ prompt_id: 'p2' })
+    if (target.includes('/history/p2')) return Response.json({ p2: { outputs: { '9': { images: [{ filename: 'edited.png', subfolder: '', type: 'output' }] } } } })
+    if (target.includes('/view?')) return new Response(Buffer.from(png, 'base64'), { status: 200, headers: { 'content-type': 'image/png' } })
+    throw new Error(`unexpected ${target}`)
+  })
+  const result = await generateImage(upstream, { ...request, mode: 'edit', image: `data:image/png;base64,${png}` })
+  assert.equal(result.images.length, 1)
+  assert.ok(uploadForm instanceof FormData)
+  assert.equal(uploadForm.get('type'), 'input')
+  assert.equal(calls[0].url, 'http://127.0.0.1:8188/upload/image')
+  const submit = calls.find(call => call.url.endsWith('/prompt'))
+  assert.equal(submit.body.prompt['10'].inputs.image, 'ref.png')
+  assert.equal(submit.body.prompt['11'].class_type, 'VAEEncode')
+  assert.equal(submit.body.prompt['3'].inputs.denoise, 0.65)
+  assert.equal(submit.body.prompt['3'].inputs.latent_image[0], '11')
+})
+
+test('ComfyUI built-in workflow presets are valid and cover txt2img, img2img and upscale', () => {
+  assert.deepEqual(COMFYUI_WORKFLOW_PRESETS.map(item => item.id), ['txt2img', 'img2img', 'upscale'])
+  for (const preset of COMFYUI_WORKFLOW_PRESETS) {
+    const parsed = JSON.parse(preset.template)
+    assert.ok(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
+  }
+  const template = COMFYUI_WORKFLOW_PRESETS.find(item => item.id === 'img2img').template
+  const rendered = renderComfyUiWorkflow(template, request, 'sdxl-base.safetensors', { image: 'ref.png', denoise: 0.5, seed: 9 })
+  assert.equal(rendered['10'].inputs.image, 'ref.png')
+  assert.equal(rendered['3'].inputs.denoise, 0.5)
+  assert.equal(rendered['3'].inputs.seed, 9)
+  const built = buildComfyUiImg2ImgWorkflow(request, 'm', { image: 'x.png', denoise: 0.4 })
+  assert.equal(built['10'].inputs.image, 'x.png')
+  assert.equal(built['3'].inputs.denoise, 0.4)
 })
 
 test('ComfyUI custom workflow renders placeholders and rejects invalid templates', async t => {

@@ -21,6 +21,7 @@ import { ChannelsForm, type ChannelDraft, type ChannelsFormActions, type Channel
 import { ImageGenApi } from './api.ts'
 import type { ImageGenScope } from './settings-scope.ts'
 import { validImageExtraBody } from '../image-extra-body.ts'
+import { COMFYUI_WORKFLOW_PRESETS } from '../comfyui.ts'
 import { describeModel, isNanoBanana3 } from '../model-catalog.ts'
 import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isLocalImageProtocol, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenKey } from './locales.ts'
@@ -1878,6 +1879,7 @@ function ChannelEditor(props: {
   const initialComfyWorkflow = channel.comfyWorkflow ?? ''
   const [comfyWorkflowDraft, setComfyWorkflowDraft] = useState(initialComfyWorkflow)
   const [comfyWorkflowInvalid, setComfyWorkflowInvalid] = useState(false)
+  const [comfyPreset, setComfyPreset] = useState('')
   const nanoBanana3Models = channel.models.filter(model => isNanoBanana3(model.id.trim() || model.alias))
   const mergeExtraBodyPreset = (preset: Record<string, unknown>): void => {
     try {
@@ -2111,6 +2113,27 @@ function ChannelEditor(props: {
         <p className={css.fieldHint}>{t('channels.protocolHint')}</p>
         {comfyUiProtocol ? <details className={css.editorField}>
           <summary className={css.inlineDisclosure}>{t('channels.comfyWorkflow')}</summary>
+          <label className={css.label} htmlFor="dsh-imagegen-comfy-preset">{t('channels.comfyPreset')}</label>
+          <Select
+            id="dsh-imagegen-comfy-preset"
+            className={css.select}
+            value={comfyPreset}
+            disabled={!props.writable}
+            onChange={value => {
+              setComfyPreset(value)
+              const preset = COMFYUI_WORKFLOW_PRESETS.find(item => item.id === value)
+              if (preset !== undefined) {
+                setComfyWorkflowDraft(preset.template)
+                setComfyWorkflowInvalid(false)
+              }
+            }}
+          >
+            <option value="">{t('channels.comfyPresetPlaceholder')}</option>
+            {COMFYUI_WORKFLOW_PRESETS.map(preset => (
+              <option key={preset.id} value={preset.id}>{t(`channels.comfyPreset.${preset.id}` as ImageGenKey)}</option>
+            ))}
+          </Select>
+          <p className={css.fieldHint}>{t('channels.comfyPresetHint')}</p>
           <textarea
             className={comfyWorkflowInvalid ? css.inputInvalid : css.input}
             rows={8}
@@ -2120,7 +2143,7 @@ function ChannelEditor(props: {
             disabled={!props.writable}
             placeholder={'{"3": {"class_type": "KSampler", "inputs": {"seed": "{{seed}}"}}}'}
             value={comfyWorkflowDraft}
-            onChange={event => { setComfyWorkflowDraft(event.target.value); setComfyWorkflowInvalid(false) }}
+            onChange={event => { setComfyWorkflowDraft(event.target.value); setComfyWorkflowInvalid(false); setComfyPreset('') }}
           />
           <p className={css.fieldHint} role={comfyWorkflowInvalid ? 'alert' : undefined}>
             {t(comfyWorkflowInvalid ? 'channels.comfyWorkflowInvalid' : 'channels.comfyWorkflowHint')}

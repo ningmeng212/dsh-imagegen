@@ -18,12 +18,16 @@ export interface ComfyUiWorkflowOptions {
   sampler?: string
   scheduler?: string
   negativePrompt?: string
+  /** Uploaded /input image filename used by img2img workflows. */
+  image?: string
+  /** Denoise strength for img2img workflows (default 0.65). */
+  denoise?: number
 }
 
 export const COMFYUI_DEFAULT_NEGATIVE = 'low quality, blurry, watermark'
 
 export const COMFYUI_WORKFLOW_PLACEHOLDERS = [
-  'model', 'prompt', 'negative', 'width', 'height', 'seed', 'steps', 'cfg', 'sampler', 'scheduler',
+  'model', 'prompt', 'negative', 'width', 'height', 'seed', 'steps', 'cfg', 'sampler', 'scheduler', 'image', 'denoise',
 ] as const
 
 export type ComfyUiWorkflowPlaceholder = (typeof COMFYUI_WORKFLOW_PLACEHOLDERS)[number]
@@ -74,6 +78,8 @@ function comfyUiWorkflowValues(
     cfg: options.cfg ?? 7,
     sampler: options.sampler ?? 'euler',
     scheduler: options.scheduler ?? 'normal',
+    image: options.image ?? '',
+    denoise: options.denoise ?? 0.65,
   }
 }
 
@@ -109,6 +115,39 @@ export function buildComfyUiWorkflow(
   }
 }
 
+/** Build a minimal img2img workflow that encodes one uploaded reference image. */
+export function buildComfyUiImg2ImgWorkflow(
+  request: Pick<GenerateRequest, 'prompt' | 'size' | 'quality'>,
+  model: string,
+  options: ComfyUiWorkflowOptions = {},
+): Record<string, unknown> {
+  const values = comfyUiWorkflowValues(request, model, options)
+  return {
+    '3': {
+      class_type: 'KSampler',
+      inputs: {
+        seed: values.seed,
+        steps: values.steps,
+        cfg: values.cfg,
+        sampler_name: values.sampler,
+        scheduler: values.scheduler,
+        denoise: values.denoise,
+        model: ['4', 0],
+        positive: ['6', 0],
+        negative: ['7', 0],
+        latent_image: ['11', 0],
+      },
+    },
+    '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: model } },
+    '6': { class_type: 'CLIPTextEncode', inputs: { text: values.prompt, clip: ['4', 1] } },
+    '7': { class_type: 'CLIPTextEncode', inputs: { text: values.negative, clip: ['4', 1] } },
+    '8': { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: ['4', 2] } },
+    '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'dsh-imagegen' } },
+    '10': { class_type: 'LoadImage', inputs: { image: values.image } },
+    '11': { class_type: 'VAEEncode', inputs: { pixels: ['10', 0], vae: ['4', 2] } },
+  }
+}
+
 /**
  * Render a user-provided ComfyUI API-format workflow by replacing {{placeholder}}
  * tokens in string values. Exact numeric tokens stay numbers; values embedded
@@ -132,7 +171,7 @@ export function renderComfyUiWorkflow(
   }
   const values = comfyUiWorkflowValues(request, model, options)
   const exact = /^\s*\{\{\s*([a-z]+)\s*\}\}\s*$/
-  const embedded = /\{\{\s*(model|prompt|negative|width|height|seed|steps|cfg|sampler|scheduler)\s*\}\}/g
+  const embedded = /\{\{\s*(model|prompt|negative|width|height|seed|steps|cfg|sampler|scheduler|image|denoise)\s*\}\}/g
   const substitute = (value: unknown): unknown => {
     if (typeof value === 'string') {
       const match = exact.exec(value)
@@ -217,3 +256,71 @@ export function comfyUiViewUrl(baseUrl: string, image: ComfyUiImageRef): string 
   const params = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder, type: image.type })
   return `${comfyUiBaseUrl(baseUrl)}/view?${params.toString()}`
 }
+
+function presetTemplate(workflow: Record<string, unknown>): string {
+  return JSON.stringify(workflow, null, 2)
+}
+
+/**
+ * Built-in API-format workflow templates for the settings editor. They are
+ * ordinary JSON text the user can tweak before applying; an empty custom
+ * workflow still uses the same base workflows directly in the engine.
+ */
+export const COMFYUI_WORKFLOW_PRESETS = [
+  {
+    id: 'txt2img',
+    template: presetTemplate({
+      '3': {
+        class_type: 'KSampler',
+        inputs: {
+          seed: '{{seed}}', steps: '{{steps}}', cfg: '{{cfg}}', sampler_name: '{{sampler}}', scheduler: '{{scheduler}}',
+          denoise: 1, model: ['4', 0], positive: ['6', 0], negative: ['7', 0], latent_image: ['5', 0],
+        },
+      },
+      '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: '{{model}}' } },
+      '5': { class_type: 'EmptyLatentImage', inputs: { width: '{{width}}', height: '{{height}}', batch_size: 1 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}', clip: ['4', 1] } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { text: '{{negative}}', clip: ['4', 1] } },
+      '8': { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: ['4', 2] } },
+      '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'dsh-imagegen' } },
+    }),
+  },
+  {
+    id: 'img2img',
+    template: presetTemplate({
+      '3': {
+        class_type: 'KSampler',
+        inputs: {
+          seed: '{{seed}}', steps: '{{steps}}', cfg: '{{cfg}}', sampler_name: '{{sampler}}', scheduler: '{{scheduler}}',
+          denoise: '{{denoise}}', model: ['4', 0], positive: ['6', 0], negative: ['7', 0], latent_image: ['11', 0],
+        },
+      },
+      '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: '{{model}}' } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}', clip: ['4', 1] } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { text: '{{negative}}', clip: ['4', 1] } },
+      '8': { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: ['4', 2] } },
+      '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'dsh-imagegen' } },
+      '10': { class_type: 'LoadImage', inputs: { image: '{{image}}' } },
+      '11': { class_type: 'VAEEncode', inputs: { pixels: ['10', 0], vae: ['4', 2] } },
+    }),
+  },
+  {
+    id: 'upscale',
+    template: presetTemplate({
+      '3': {
+        class_type: 'KSampler',
+        inputs: {
+          seed: '{{seed}}', steps: '{{steps}}', cfg: '{{cfg}}', sampler_name: '{{sampler}}', scheduler: '{{scheduler}}',
+          denoise: 0.35, model: ['4', 0], positive: ['6', 0], negative: ['7', 0], latent_image: ['11', 0],
+        },
+      },
+      '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: '{{model}}' } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}', clip: ['4', 1] } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { text: '{{negative}}', clip: ['4', 1] } },
+      '8': { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: ['4', 2] } },
+      '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'dsh-imagegen' } },
+      '10': { class_type: 'LoadImage', inputs: { image: '{{image}}' } },
+      '11': { class_type: 'VAEEncode', inputs: { pixels: ['10', 0], vae: ['4', 2] } },
+    }),
+  },
+] as const
