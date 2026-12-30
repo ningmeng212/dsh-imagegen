@@ -30,6 +30,25 @@
 .tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .importRow { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
 .importRow .input { flex: 1 1 220px; }
+.subscriptions { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: #faf5f0; }
+.subHead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.subHead strong { font-size: 13px; }
+.subHint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.subEmpty { margin: 0; color: var(--muted); font-size: 12px; }
+.subList { display: grid; gap: 8px; }
+.subCard { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.subMain { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.subName { font-size: 13px; }
+.subUrl { color: var(--muted); font-size: 11px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subMeta { display: flex; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.subError { color: #8b1d1d; overflow-wrap: anywhere; }
+.status { padding: 1px 6px; border-radius: 999px; background: #eee5dc; color: #5d4a3d; font-weight: 600; }
+.statusLatest { background: #e4f3e6; color: #245c2e; }
+.statusUpdate { background: #fff1cc; color: #7a5200; }
+.statusError { background: #fdecec; color: #8b1d1d; }
+.subActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 1 280px; }
+.subActions .primary { margin-top: 0; min-height: 32px; padding: 0 10px; font-size: 12px; }
+.subActions .secondary { min-height: 32px; padding: 0 10px; font-size: 12px; }
 .category { min-height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .categoryActive { border-color: var(--ink); background: var(--ink); color: #fff; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
@@ -54,4 +73,6 @@ button { font: inherit; }
 @media (max-width: 520px) {
   .grid { grid-template-columns: 1fr; }
   .cardDesc { min-height: 0; }
+  .subCard { flex-direction: column; }
+  .subActions { justify-content: flex-start; flex-basis: auto; }
 }

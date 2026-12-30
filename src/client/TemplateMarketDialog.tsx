@@ -29,6 +29,23 @@ import {
   type ShareTemplateFilter,
   type ShareTemplatePack,
 } from './share-template-market.ts'
+import {
+  TemplateSubscriptionError,
+  cacheSubscriptionBundle,
+  getCachedSubscriptionBundle,
+  loadTemplateSubscriptionCache,
+  loadTemplateSubscriptions,
+  markSubscriptionImported,
+  normalizeTemplateSubscriptionUrl,
+  recordSubscriptionCheck,
+  recordSubscriptionError,
+  removeCachedSubscriptionBundle,
+  removeTemplateSubscription,
+  saveTemplateSubscriptions,
+  subscriptionChecksum,
+  upsertTemplateSubscription,
+  type TemplateSubscription,
+} from './template-subscriptions.ts'
 import css from './template-market-dialog.module.css'
 
 interface TemplateMarketDialogProps {
@@ -51,6 +68,7 @@ function packDescription(pack: ShareTemplatePack): string {
 }
 
 function bundleErrorMessage(caught: unknown): string {
+  if (caught instanceof TemplateSubscriptionError && caught.code === 'limit') return tt('shareMarket.subscriptionLimit')
   if (caught instanceof ShareBundleError) {
     if (caught.code === 'checksum-mismatch' || caught.code === 'checksum-missing') return tt('shareBundle.checksumFailed')
     if (caught.code === 'invalid-json' || caught.code === 'invalid-bundle') return tt('shareBundle.invalidFile')
@@ -84,6 +102,20 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
   const [notice, setNotice] = useState('')
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
+  const [subscriptionBusy, setSubscriptionBusy] = useState<string | null>(null)
+  const [subscriptions, setSubscriptions] = useState<TemplateSubscription[]>(() => loadTemplateSubscriptions(window.localStorage))
+  const [subscriptionCache, setSubscriptionCache] = useState<Record<string, string>>(() => loadTemplateSubscriptionCache(window.localStorage))
+  const busy = busyId !== null || importing || subscriptionBusy !== null
+
+  const commitSubscriptions = (next: TemplateSubscription[]): void => {
+    setSubscriptions(next)
+    saveTemplateSubscriptions(window.localStorage, next)
+  }
+
+  const cacheText = (id: string, text: string): void => {
+    cacheSubscriptionBundle(window.localStorage, id, text)
+    setSubscriptionCache(previous => ({ ...previous, [id]: text }))
+  }
 
   useEffect(() => {
     const element = dialog.current
@@ -98,8 +130,8 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
     return filterShareTemplatePacks(SHARE_TEMPLATE_PACKS, query, filter, key => tt(key as ImageGenKey))
   }, [query, filter, language])
 
-  const applyPack = async (pack: ShareTemplatePack): Promise<void> => {
-    if (busyId !== null) return
+  const applyPack = async (pack: ShareTemplatePack): Promise<boolean> => {
+    if (busy) return false
     setBusyId(pack.id)
     setError('')
     setNotice('')
@@ -140,22 +172,25 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
       })
       onApply(primary, kit, notice)
       onClose()
+      return true
     } catch (caught) {
       setError(tt('shareMarket.applyFailed', { error: errorMessage(caught) }))
+      return false
     } finally {
       setBusyId(null)
     }
   }
 
-  const applyBundleText = async (text: string, title?: string): Promise<void> => {
+  const applyBundleText = async (text: string, title?: string): Promise<{ checksum: string; applied: boolean }> => {
     const parsed = parseShareBundle(text)
     const pack = templatePackFromBundle(parsed.bundle, title === undefined || title.trim() === '' ? {} : { title })
     if (pack === undefined) throw new Error(tt('shareMarket.importNoRecipe'))
-    await applyPack(pack)
+    const applied = await applyPack(pack)
+    return { checksum: parsed.bundle.checksum, applied }
   }
 
   const importFile = async (file: File | undefined): Promise<void> => {
-    if (file === undefined || busyId !== null || importing) return
+    if (file === undefined || busy) return
     setImporting(true)
     setError('')
     setNotice('')
@@ -169,7 +204,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
   }
 
   const importFromUrl = async (): Promise<void> => {
-    if (busyId !== null || importing) return
+    if (busy) return
     setImporting(true)
     setError('')
     setNotice('')
@@ -184,7 +219,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
   }
 
   const exportLocalBundle = async (): Promise<void> => {
-    if (busyId !== null || importing) return
+    if (busy) return
     setImporting(true)
     setError('')
     setNotice('')
@@ -204,6 +239,96 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
     } finally {
       setImporting(false)
     }
+  }
+
+  const subscribeFromUrl = async (): Promise<void> => {
+    if (busy) return
+    setSubscriptionBusy('new')
+    setError('')
+    setNotice('')
+    try {
+      const normalized = normalizeTemplateSubscriptionUrl(url.trim())
+      const upserted = upsertTemplateSubscription(subscriptions, normalized)
+      const subscription = upserted.subscription
+      try {
+        const text = await fetchShareBundleFromUrl(normalized, { maxChars: SHARE_BUNDLE_URL_MAX_CHARS })
+        const parsed = parseShareBundle(text)
+        const checked = recordSubscriptionCheck(subscription, parsed.bundle.checksum)
+        commitSubscriptions(upserted.subscriptions.map(item => item.id === subscription.id ? checked : item))
+        cacheText(subscription.id, text)
+        setNotice(tt('shareMarket.subscribed', {
+          name: subscription.name,
+          checksum: parsed.bundle.checksum.slice(0, 8),
+        }))
+      } catch (caught) {
+        const failed = recordSubscriptionError(subscription, bundleErrorMessage(caught))
+        commitSubscriptions(upserted.subscriptions.map(item => item.id === subscription.id ? failed : item))
+        throw caught
+      }
+    } catch (caught) {
+      setError(tt('shareMarket.subscribeFailed', { error: bundleErrorMessage(caught) }))
+    } finally {
+      setSubscriptionBusy(null)
+    }
+  }
+
+  const checkSubscription = async (subscription: TemplateSubscription): Promise<void> => {
+    if (busy) return
+    setSubscriptionBusy(subscription.id)
+    setError('')
+    setNotice('')
+    try {
+      const text = await fetchShareBundleFromUrl(subscription.id, { maxChars: SHARE_BUNDLE_URL_MAX_CHARS })
+      const parsed = parseShareBundle(text)
+      cacheText(subscription.id, text)
+      const checked = recordSubscriptionCheck(subscription, parsed.bundle.checksum)
+      commitSubscriptions(subscriptions.map(item => item.id === subscription.id ? checked : item))
+      setNotice(tt(checked.status === 'latest' ? 'shareMarket.subscriptionLatest' : 'shareMarket.subscriptionUpdate', {
+        name: subscription.name,
+        checksum: parsed.bundle.checksum.slice(0, 8),
+      }))
+    } catch (caught) {
+      const failed = recordSubscriptionError(subscription, bundleErrorMessage(caught))
+      commitSubscriptions(subscriptions.map(item => item.id === subscription.id ? failed : item))
+      setError(tt('shareMarket.subscriptionCheckFailed', { error: bundleErrorMessage(caught) }))
+    } finally {
+      setSubscriptionBusy(null)
+    }
+  }
+
+  const applySubscription = async (subscription: TemplateSubscription): Promise<void> => {
+    if (busy) return
+    setSubscriptionBusy(subscription.id)
+    setError('')
+    setNotice('')
+    try {
+      let text = subscriptionCache[subscription.id] ?? getCachedSubscriptionBundle(window.localStorage, subscription.id)
+      if (text === undefined) {
+        text = await fetchShareBundleFromUrl(subscription.id, { maxChars: SHARE_BUNDLE_URL_MAX_CHARS })
+        cacheText(subscription.id, text)
+      }
+      const result = await applyBundleText(text, subscription.name)
+      if (result.applied) {
+        const imported = markSubscriptionImported(subscription, result.checksum)
+        commitSubscriptions(subscriptions.map(item => item.id === subscription.id ? imported : item))
+      }
+    } catch (caught) {
+      setError(tt('shareMarket.applyFailed', { error: errorMessage(caught) }))
+    } finally {
+      setSubscriptionBusy(null)
+    }
+  }
+
+  const removeSubscription = (subscription: TemplateSubscription): void => {
+    if (busy) return
+    commitSubscriptions(removeTemplateSubscription(subscriptions, subscription.id))
+    removeCachedSubscriptionBundle(window.localStorage, subscription.id)
+    setSubscriptionCache(previous => {
+      const next = { ...previous }
+      delete next[subscription.id]
+      return next
+    })
+    setNotice(tt('shareMarket.subscriptionRemoved', { name: subscription.name }))
   }
 
   return createPortal(
@@ -243,7 +368,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
           ))}
         </div>
         <div className={css.tools}>
-          <button type="button" className={css.secondary} disabled={busyId !== null || importing} onClick={() => { fileInput.current?.click() }}>
+          <button type="button" className={css.secondary} disabled={busy} onClick={() => { fileInput.current?.click() }}>
             {tt('shareMarket.importPack')}
           </button>
           <input
@@ -257,7 +382,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
               void importFile(file)
             }}
           />
-          <button type="button" className={css.secondary} disabled={busyId !== null || importing} onClick={() => { void exportLocalBundle() }}>
+          <button type="button" className={css.secondary} disabled={busy} onClick={() => { void exportLocalBundle() }}>
             {tt('shareMarket.exportPack')}
           </button>
         </div>
@@ -268,13 +393,87 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
             value={url}
             placeholder={tt('shareMarket.urlPlaceholder')}
             aria-label={tt('shareMarket.urlPlaceholder')}
-            disabled={busyId !== null || importing}
+            disabled={busy}
             onChange={event => { setUrl(event.target.value) }}
           />
-          <button type="button" className={css.secondary} disabled={busyId !== null || importing || url.trim() === ''} onClick={() => { void importFromUrl() }}>
+          <button type="button" className={css.secondary} disabled={busy || url.trim() === ''} onClick={() => { void importFromUrl() }}>
             {tt('shareMarket.importUrl')}
           </button>
+          <button type="button" className={css.secondary} disabled={busy || url.trim() === ''} onClick={() => { void subscribeFromUrl() }}>
+            {tt('shareMarket.subscribe')}
+          </button>
         </div>
+
+        <section className={css.subscriptions} aria-label={tt('shareMarket.subscriptions')}>
+          <div className={css.subHead}>
+            <strong>{tt('shareMarket.subscriptions')}</strong>
+            <span className={css.subHint}>{tt('shareMarket.subscriptionsHint')}</span>
+          </div>
+          {subscriptions.length === 0
+            ? <p className={css.subEmpty}>{tt('shareMarket.noSubscriptions')}</p>
+            : (
+              <div className={css.subList}>
+                {subscriptions.map(subscription => {
+                  const cached = subscriptionCache[subscription.id] !== undefined
+                  const checksum = subscriptionChecksum(subscription)
+                  const statusLabel = subscription.status === 'latest'
+                    ? tt('shareMarket.statusLatest')
+                    : subscription.status === 'update'
+                      ? tt('shareMarket.statusUpdate')
+                      : subscription.status === 'error'
+                        ? tt('shareMarket.statusError')
+                        : tt('shareMarket.statusNever')
+                  const statusClass = subscription.status === 'latest'
+                    ? css.statusLatest
+                    : subscription.status === 'update'
+                      ? css.statusUpdate
+                      : subscription.status === 'error'
+                        ? css.statusError
+                        : ''
+                  return (
+                    <article key={subscription.id} className={css.subCard} data-subscription-id={subscription.id}>
+                      <div className={css.subMain}>
+                        <strong className={css.subName}>{subscription.name}</strong>
+                        <span className={css.subUrl} title={subscription.url}>{subscription.url}</span>
+                        <div className={css.subMeta}>
+                          <span className={`${css.status} ${statusClass}`}>{statusLabel}</span>
+                          {checksum === undefined ? null : <span>{tt('shareMarket.checksum')}: {checksum.slice(0, 8)}</span>}
+                          {cached ? <span>{tt('shareMarket.cached')}</span> : null}
+                          {subscription.lastCheckedAt === undefined
+                            ? null
+                            : <span>{tt('shareMarket.checked', { time: new Date(subscription.lastCheckedAt).toLocaleString() })}</span>}
+                          {subscription.error === undefined ? null : <span className={css.subError}>{subscription.error}</span>}
+                        </div>
+                      </div>
+                      <div className={css.subActions}>
+                        <button
+                          type="button"
+                          className={css.secondary}
+                          disabled={busy}
+                          onClick={() => { void checkSubscription(subscription) }}>
+                          {subscriptionBusy === subscription.id ? tt('shareMarket.checking') : tt('shareMarket.checkUpdate')}
+                        </button>
+                        <button
+                          type="button"
+                          className={css.primary}
+                          disabled={busy}
+                          onClick={() => { void applySubscription(subscription) }}>
+                          {cached ? tt('shareMarket.applyCached') : tt('shareMarket.apply')}
+                        </button>
+                        <button
+                          type="button"
+                          className={css.secondary}
+                          disabled={busy}
+                          onClick={() => { removeSubscription(subscription) }}>
+                          {tt('shareMarket.remove')}
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+        </section>
 
         {error === '' ? null : <p className={css.error} role="alert">{error}</p>}
         {notice === '' ? null : <p className={css.notice} role="status">{notice}</p>}
@@ -286,7 +485,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
               {packs.map(pack => {
                 const summary = templatePackSummary(pack)
                 const names = packResourceNames(pack)
-                const busy = busyId !== null || importing
+                const cardBusy = busyId !== null || importing || subscriptionBusy !== null
                 const applying = busyId === pack.id
                 return (
                   <article key={pack.id} className={css.card} data-template-id={pack.id}>
@@ -308,7 +507,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
                       <button
                         type="button"
                         className={css.primary}
-                        disabled={busy}
+                        disabled={cardBusy}
                         onClick={() => { void applyPack(pack) }}>
                         {applying ? tt('shareMarket.applying') : tt('shareMarket.apply')}
                       </button>
@@ -320,7 +519,7 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
           )}
 
         <div className={css.actions}>
-          <button type="button" className={css.secondary} disabled={busyId !== null} onClick={onClose}>{tt('preview.close')}</button>
+          <button type="button" className={css.secondary} disabled={busy} onClick={onClose}>{tt('preview.close')}</button>
         </div>
       </div>
     </dialog>,
