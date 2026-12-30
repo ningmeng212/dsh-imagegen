@@ -1869,11 +1869,15 @@ function ChannelEditor(props: {
   const subscriptionMode = channel.auth === 'subscription' && subscription !== undefined
   const imageProtocol = resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions'
   const localWebUi = isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
+  const comfyUiProtocol = resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui'
   const watermarkModels = imageProtocol ? channel.models.filter(model => describeModel(model.id.trim() || model.alias).supportsWatermarkToggle) : []
   const promptExtendModels = imageProtocol ? channel.models.filter(model => describeModel(model.id.trim() || model.alias).supportsPromptExtend) : []
   const initialExtraBody = channel.extraBody === undefined ? '' : JSON.stringify(channel.extraBody, null, 2)
   const [extraBodyDraft, setExtraBodyDraft] = useState(initialExtraBody)
   const [extraBodyInvalid, setExtraBodyInvalid] = useState(false)
+  const initialComfyWorkflow = channel.comfyWorkflow ?? ''
+  const [comfyWorkflowDraft, setComfyWorkflowDraft] = useState(initialComfyWorkflow)
+  const [comfyWorkflowInvalid, setComfyWorkflowInvalid] = useState(false)
   const nanoBanana3Models = channel.models.filter(model => isNanoBanana3(model.id.trim() || model.alias))
   const mergeExtraBodyPreset = (preset: Record<string, unknown>): void => {
     try {
@@ -1896,6 +1900,21 @@ function ChannelEditor(props: {
     } catch {
       setExtraBodyInvalid(true)
     }
+  }
+  const applyComfyWorkflow = (): void => {
+    const text = comfyWorkflowDraft.trim()
+    if (text !== '') {
+      try {
+        const parsed: unknown = JSON.parse(text)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('object required')
+      } catch {
+        setComfyWorkflowInvalid(true)
+        return
+      }
+    }
+    props.onPatch({ comfyWorkflow: text === '' ? undefined : text })
+    setComfyWorkflowDraft(text)
+    setComfyWorkflowInvalid(false)
   }
   const [keyDraft, setKeyDraft] = useState('')
   const [candidates, setCandidates] = useState<string[] | null>(null)
@@ -2090,6 +2109,25 @@ function ChannelEditor(props: {
           </div>
         </div>
         <p className={css.fieldHint}>{t('channels.protocolHint')}</p>
+        {comfyUiProtocol ? <details className={css.editorField}>
+          <summary className={css.inlineDisclosure}>{t('channels.comfyWorkflow')}</summary>
+          <textarea
+            className={comfyWorkflowInvalid ? css.inputInvalid : css.input}
+            rows={8}
+            aria-label={t('channels.comfyWorkflow')}
+            aria-invalid={comfyWorkflowInvalid || undefined}
+            spellCheck={false}
+            disabled={!props.writable}
+            placeholder={'{"3": {"class_type": "KSampler", "inputs": {"seed": "{{seed}}"}}}'}
+            value={comfyWorkflowDraft}
+            onChange={event => { setComfyWorkflowDraft(event.target.value); setComfyWorkflowInvalid(false) }}
+          />
+          <p className={css.fieldHint} role={comfyWorkflowInvalid ? 'alert' : undefined}>
+            {t(comfyWorkflowInvalid ? 'channels.comfyWorkflowInvalid' : 'channels.comfyWorkflowHint')}
+          </p>
+          <button type="button" className={css.addModel} disabled={!props.writable || comfyWorkflowDraft === initialComfyWorkflow}
+            onClick={applyComfyWorkflow}>{t('channels.comfyWorkflowApply')}</button>
+        </details> : null}
         {imageProtocol ? <details className={css.editorField}>
           <summary className={css.inlineDisclosure}>{t('channels.extraBody')}</summary>
           <textarea

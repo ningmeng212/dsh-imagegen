@@ -1553,6 +1553,8 @@ export interface ChannelConfig {
   promptExtend?: boolean
   /** Additional fields for this channel's OpenAI-compatible Images requests. */
   extraBody?: import('./image-extra-body.ts').ImageExtraBody
+  /** Optional ComfyUI API-format workflow JSON; placeholders inject prompt/model/size values. */
+  comfyWorkflow?: string
   /** Request protocol; 'auto' infers chat-completions / Gemini from the URL shape. */
   protocol?: ChannelProtocolPreference
   /** Authentication source; absent means the legacy API-key path. */

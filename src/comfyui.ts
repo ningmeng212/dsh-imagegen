@@ -22,6 +22,12 @@ export interface ComfyUiWorkflowOptions {
 
 export const COMFYUI_DEFAULT_NEGATIVE = 'low quality, blurry, watermark'
 
+export const COMFYUI_WORKFLOW_PLACEHOLDERS = [
+  'model', 'prompt', 'negative', 'width', 'height', 'seed', 'steps', 'cfg', 'sampler', 'scheduler',
+] as const
+
+export type ComfyUiWorkflowPlaceholder = (typeof COMFYUI_WORKFLOW_PLACEHOLDERS)[number]
+
 /** Normalize a ComfyUI URL to the instance root. */
 export function comfyUiBaseUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim()
@@ -48,25 +54,45 @@ export function comfyUiSize(request: Pick<GenerateRequest, 'size' | 'quality'>):
   return { width: round(a * scale), height: round(b * scale) }
 }
 
+function comfyUiWorkflowValues(
+  request: Pick<GenerateRequest, 'prompt' | 'size' | 'quality'>,
+  model: string,
+  options: ComfyUiWorkflowOptions,
+): Record<ComfyUiWorkflowPlaceholder, string | number> {
+  const size = comfyUiSize(request)
+  const quality = request.quality.trim().toLowerCase()
+  const steps = options.steps ?? (quality === '4k' || quality === '8k' ? 40 : quality === '2k' ? 32 : 25)
+  const seed = options.seed ?? Math.floor(Math.random() * 1_000_000_000)
+  return {
+    model,
+    prompt: request.prompt,
+    negative: options.negativePrompt ?? COMFYUI_DEFAULT_NEGATIVE,
+    width: size.width,
+    height: size.height,
+    seed,
+    steps,
+    cfg: options.cfg ?? 7,
+    sampler: options.sampler ?? 'euler',
+    scheduler: options.scheduler ?? 'normal',
+  }
+}
+
 /** Build a minimal txt2img workflow for ComfyUI's /prompt endpoint. */
 export function buildComfyUiWorkflow(
   request: Pick<GenerateRequest, 'prompt' | 'size' | 'quality'>,
   model: string,
   options: ComfyUiWorkflowOptions = {},
 ): Record<string, unknown> {
-  const size = comfyUiSize(request)
-  const quality = request.quality.trim().toLowerCase()
-  const steps = options.steps ?? (quality === '4k' || quality === '8k' ? 40 : quality === '2k' ? 32 : 25)
-  const seed = options.seed ?? Math.floor(Math.random() * 1_000_000_000)
+  const values = comfyUiWorkflowValues(request, model, options)
   return {
     '3': {
       class_type: 'KSampler',
       inputs: {
-        seed,
-        steps,
-        cfg: options.cfg ?? 7,
-        sampler_name: options.sampler ?? 'euler',
-        scheduler: options.scheduler ?? 'normal',
+        seed: values.seed,
+        steps: values.steps,
+        cfg: values.cfg,
+        sampler_name: values.sampler,
+        scheduler: values.scheduler,
         denoise: 1,
         model: ['4', 0],
         positive: ['6', 0],
@@ -75,12 +101,54 @@ export function buildComfyUiWorkflow(
       },
     },
     '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: model } },
-    '5': { class_type: 'EmptyLatentImage', inputs: { width: size.width, height: size.height, batch_size: 1 } },
-    '6': { class_type: 'CLIPTextEncode', inputs: { text: request.prompt, clip: ['4', 1] } },
-    '7': { class_type: 'CLIPTextEncode', inputs: { text: options.negativePrompt ?? COMFYUI_DEFAULT_NEGATIVE, clip: ['4', 1] } },
+    '5': { class_type: 'EmptyLatentImage', inputs: { width: values.width, height: values.height, batch_size: 1 } },
+    '6': { class_type: 'CLIPTextEncode', inputs: { text: values.prompt, clip: ['4', 1] } },
+    '7': { class_type: 'CLIPTextEncode', inputs: { text: values.negative, clip: ['4', 1] } },
     '8': { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: ['4', 2] } },
     '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'dsh-imagegen' } },
   }
+}
+
+/**
+ * Render a user-provided ComfyUI API-format workflow by replacing {{placeholder}}
+ * tokens in string values. Exact numeric tokens stay numbers; values embedded
+ * in longer strings are substituted as text. The workflow is used verbatim
+ * when it contains no placeholders.
+ */
+export function renderComfyUiWorkflow(
+  template: string,
+  request: Pick<GenerateRequest, 'prompt' | 'size' | 'quality'>,
+  model: string,
+  options: ComfyUiWorkflowOptions = {},
+): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(template)
+  } catch {
+    throw new Error('自定义工作流不是有效的 JSON')
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('自定义工作流顶层必须是 JSON 对象')
+  }
+  const values = comfyUiWorkflowValues(request, model, options)
+  const exact = /^\s*\{\{\s*([a-z]+)\s*\}\}\s*$/
+  const embedded = /\{\{\s*(model|prompt|negative|width|height|seed|steps|cfg|sampler|scheduler)\s*\}\}/g
+  const substitute = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      const match = exact.exec(value)
+      if (match !== null) {
+        const key = match[1] as ComfyUiWorkflowPlaceholder
+        if (Object.prototype.hasOwnProperty.call(values, key)) return values[key]
+      }
+      return value.replace(embedded, (_full, key: string) => String(values[key as ComfyUiWorkflowPlaceholder]))
+    }
+    if (Array.isArray(value)) return value.map(substitute)
+    if (value !== null && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, substitute(item)]))
+    }
+    return value
+  }
+  return substitute(parsed) as Record<string, unknown>
 }
 
 function historyEntryOf(history: unknown, promptId: string): Record<string, unknown> | undefined {

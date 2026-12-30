@@ -15,7 +15,7 @@ import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFami
 import { EDIT_REFERENCE_MAX_BYTES, EDIT_REFERENCE_TOTAL_BYTES, upstreamEditReferenceLimit, usesJsonGenerationEdits } from './edit-reference-policy.ts'
 import { validImageExtraBody, type ImageExtraBody } from './image-extra-body.ts'
 import { bodyByteLength, excerptOf, networkErrorFields, readResponseExcerpt, readResponseText, recordDiagnostic, type DiagnosticPhase } from './diagnostics-store.ts'
-import { buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiViewUrl } from './comfyui.ts'
+import { buildComfyUiWorkflow, comfyUiBaseUrl, comfyUiHistoryError, comfyUiHistoryImages, comfyUiViewUrl, renderComfyUiWorkflow } from './comfyui.ts'
 
 /** The upstream credentials the panel's settings card configures. */
 export interface UpstreamConfig {
@@ -38,6 +38,8 @@ export interface UpstreamConfig {
   preset?: string
   /** Channel display name, recorded in diagnostics so a failure maps to a settings row. */
   channelName?: string
+  /** Optional API-format ComfyUI workflow JSON; placeholders inject request values. */
+  comfyWorkflow?: string
   /**
    * Budget for downloading one result image URL, in milliseconds. A gateway
    * that hands back a large PNG over a slow link regularly needs more than the
@@ -1658,7 +1660,17 @@ async function requestOneComfyUiImage(
   const model = wireModel(request)
   if (model.trim() === '') throw new ImageGenError('ComfyUI 渠道需要先检测并选择 checkpoint 模型', 'config-missing')
   const root = comfyUiBaseUrl(baseUrl)
-  const workflow = buildComfyUiWorkflow(request, model)
+  const comfyWorkflow = upstream.comfyWorkflow?.trim() ?? ''
+  let workflow: Record<string, unknown>
+  if (comfyWorkflow === '') {
+    workflow = buildComfyUiWorkflow(request, model)
+  } else {
+    try {
+      workflow = renderComfyUiWorkflow(comfyWorkflow, request, model)
+    } catch (error) {
+      throw new ImageGenError(`ComfyUI 自定义工作流无效：${error instanceof Error ? error.message : String(error)}`, 'invalid-comfyui-workflow')
+    }
+  }
   const submitBody = JSON.stringify({ prompt: workflow, client_id: `dsh-imagegen-${Math.random().toString(36).slice(2, 10)}` })
   const submitUrl = `${root}/prompt`
   const totalTimeoutMs = upstreamTimeoutMs(request)
