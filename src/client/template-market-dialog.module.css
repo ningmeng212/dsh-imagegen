@@ -49,6 +49,14 @@
 .subActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 1 280px; }
 .subActions .primary { margin-top: 0; min-height: 32px; padding: 0 10px; font-size: 12px; }
 .subActions .secondary { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.autoRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 2px 0; }
+.autoToggle { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 12px; cursor: pointer; }
+.autoSelect { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
+.autoHint { margin: 0 0 4px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.autoRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 2px 0 4px; }
+.autoToggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); cursor: pointer; }
+.autoSelect { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
+.autoHint { margin: 0 0 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .category { min-height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .categoryActive { border-color: var(--ink); background: var(--ink); color: #fff; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
@@ -75,4 +83,5 @@ button { font: inherit; }
   .cardDesc { min-height: 0; }
   .subCard { flex-direction: column; }
   .subActions { justify-content: flex-start; flex-basis: auto; }
+  .autoRow { align-items: flex-start; }
 }

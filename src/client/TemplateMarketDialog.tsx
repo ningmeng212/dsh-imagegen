@@ -30,9 +30,12 @@ import {
   type ShareTemplatePack,
 } from './share-template-market.ts'
 import {
+  TEMPLATE_SUBSCRIPTIONS_EVENT,
   TemplateSubscriptionError,
   cacheSubscriptionBundle,
+  dispatchTemplateSubscriptionsChanged,
   getCachedSubscriptionBundle,
+  loadTemplateSubscriptionAutoCheck,
   loadTemplateSubscriptionCache,
   loadTemplateSubscriptions,
   markSubscriptionImported,
@@ -41,9 +44,11 @@ import {
   recordSubscriptionError,
   removeCachedSubscriptionBundle,
   removeTemplateSubscription,
+  saveTemplateSubscriptionAutoCheck,
   saveTemplateSubscriptions,
   subscriptionChecksum,
   upsertTemplateSubscription,
+  type TemplateSubscriptionAutoCheck,
   type TemplateSubscription,
 } from './template-subscriptions.ts'
 import css from './template-market-dialog.module.css'
@@ -105,11 +110,18 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
   const [subscriptionBusy, setSubscriptionBusy] = useState<string | null>(null)
   const [subscriptions, setSubscriptions] = useState<TemplateSubscription[]>(() => loadTemplateSubscriptions(window.localStorage))
   const [subscriptionCache, setSubscriptionCache] = useState<Record<string, string>>(() => loadTemplateSubscriptionCache(window.localStorage))
+  const [autoCheck, setAutoCheck] = useState<TemplateSubscriptionAutoCheck>(() => loadTemplateSubscriptionAutoCheck(window.localStorage))
   const busy = busyId !== null || importing || subscriptionBusy !== null
 
   const commitSubscriptions = (next: TemplateSubscription[]): void => {
     setSubscriptions(next)
-    saveTemplateSubscriptions(window.localStorage, next)
+    if (saveTemplateSubscriptions(window.localStorage, next)) dispatchTemplateSubscriptionsChanged()
+  }
+
+  const updateAutoCheck = (patch: Partial<TemplateSubscriptionAutoCheck>): void => {
+    const next = { ...autoCheck, ...patch }
+    setAutoCheck(next)
+    saveTemplateSubscriptionAutoCheck(window.localStorage, next)
   }
 
   const cacheText = (id: string, text: string): void => {
@@ -123,6 +135,16 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
     if (typeof element.showModal === 'function') element.showModal()
     else element.setAttribute('open', '')
     return () => { if (typeof element.close === 'function') element.close() }
+  }, [])
+
+  useEffect(() => {
+    const sync = (): void => {
+      setSubscriptions(loadTemplateSubscriptions(window.localStorage))
+      setSubscriptionCache(loadTemplateSubscriptionCache(window.localStorage))
+      setAutoCheck(loadTemplateSubscriptionAutoCheck(window.localStorage))
+    }
+    window.addEventListener(TEMPLATE_SUBSCRIPTIONS_EVENT, sync)
+    return () => { window.removeEventListener(TEMPLATE_SUBSCRIPTIONS_EVENT, sync) }
   }, [])
 
   const packs = useMemo(() => {
@@ -296,6 +318,42 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
     }
   }
 
+  const checkAllSubscriptions = async (): Promise<void> => {
+    if (busy || subscriptions.length === 0) return
+    setSubscriptionBusy('all')
+    setError('')
+    setNotice('')
+    try {
+      let current = subscriptions
+      let checkedCount = 0
+      let updateCount = 0
+      let failureCount = 0
+      for (const subscription of subscriptions) {
+        try {
+          const text = await fetchShareBundleFromUrl(subscription.id, { maxChars: SHARE_BUNDLE_URL_MAX_CHARS })
+          const parsed = parseShareBundle(text)
+          cacheText(subscription.id, text)
+          const checked = recordSubscriptionCheck(subscription, parsed.bundle.checksum)
+          current = current.map(item => item.id === subscription.id ? checked : item)
+          checkedCount += 1
+          if (checked.status === 'update') updateCount += 1
+        } catch (caught) {
+          const failed = recordSubscriptionError(subscription, bundleErrorMessage(caught))
+          current = current.map(item => item.id === subscription.id ? failed : item)
+          failureCount += 1
+        }
+      }
+      commitSubscriptions(current)
+      setNotice(tt('shareMarket.checkAllDone', {
+        checked: checkedCount,
+        updates: updateCount,
+        failed: failureCount,
+      }))
+    } finally {
+      setSubscriptionBusy(null)
+    }
+  }
+
   const applySubscription = async (subscription: TemplateSubscription): Promise<void> => {
     if (busy) return
     setSubscriptionBusy(subscription.id)
@@ -409,6 +467,38 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
             <strong>{tt('shareMarket.subscriptions')}</strong>
             <span className={css.subHint}>{tt('shareMarket.subscriptionsHint')}</span>
           </div>
+          <div className={css.autoRow}>
+            <label className={css.autoToggle}>
+              <input
+                type="checkbox"
+                checked={autoCheck.enabled}
+                disabled={busy}
+                onChange={event => { updateAutoCheck({ enabled: event.target.checked }) }}
+              />
+              <span>{tt('shareMarket.autoCheck')}</span>
+            </label>
+            <select
+              className={css.autoSelect}
+              aria-label={tt('shareMarket.autoCheckInterval')}
+              value={autoCheck.intervalHours}
+              disabled={busy}
+              onChange={event => { updateAutoCheck({ intervalHours: Number(event.target.value) }) }}>
+              {[1, 6, 12, 24].includes(autoCheck.intervalHours)
+                ? null
+                : <option value={autoCheck.intervalHours}>{tt('shareMarket.autoCheckEvery', { hours: autoCheck.intervalHours })}</option>}
+              {[1, 6, 12, 24].map(hours => (
+                <option key={hours} value={hours}>{tt('shareMarket.autoCheckEvery', { hours })}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={css.secondary}
+              disabled={busy || subscriptions.length === 0}
+              onClick={() => { void checkAllSubscriptions() }}>
+              {subscriptionBusy === 'all' ? tt('shareMarket.checkingAll') : tt('shareMarket.checkAll')}
+            </button>
+          </div>
+          <p className={css.autoHint}>{tt('shareMarket.autoCheckHint')}</p>
           {subscriptions.length === 0
             ? <p className={css.subEmpty}>{tt('shareMarket.noSubscriptions')}</p>
             : (
