@@ -25,9 +25,13 @@ async function invoke(route, body = {}, headers = {}) {
   return { status, body: JSON.parse(content) }
 }
 
-/** Invite portal routes are deliberately anonymous; their auth is the device
- *  cookie and they have their own route tests. Owner-route sweeps skip them. */
-const ownerRoutes = routes => routes.filter(route => !route.path.startsWith('/api/dsh-imagegen/invite'))
+/**
+ * Invite portal routes use a device cookie, and API gateway routes use a
+ * Bearer API key. They are deliberately anonymous for the host's owner-session
+ * guard and have their own auth tests; owner-route sweeps skip them.
+ */
+const ownerRoutes = routes => routes.filter(route =>
+  !route.path.startsWith('/api/dsh-imagegen/invite') && !route.path.startsWith('/api/dsh-imagegen/gateway'))
 
 test('every registered route rejects unauthenticated remote requests before reading bodies or doing work', async () => {
   const { routes } = fixture('trusted-host', { rejection: 401 })

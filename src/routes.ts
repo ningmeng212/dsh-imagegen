@@ -3686,8 +3686,8 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       path: API_GATEWAY_API.models,
       auth: 'anonymous',
       handler: async (req, res) => {
-        if (req.method !== 'GET') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
         if (await requireGatewayKey(req, res) === undefined) return
+        if (req.method !== 'GET') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
         writeJson(res, 200, gatewayModelsResponse(gatewayModelList()))
       },
     },
@@ -3696,8 +3696,8 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       path: API_GATEWAY_API.images,
       auth: 'anonymous',
       handler: async (req, res) => {
-        if (req.method !== 'POST') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
         if (await requireGatewayKey(req, res) === undefined) return
+        if (req.method !== 'POST') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
         const body = await readJsonBody(req, MAX_JSON_BODY_BYTES)
         if (body === undefined) { writeGatewayError(res, 400, 'invalid_request_error', 'invalid JSON body'); return }
         const parsed = parseGatewayImageRequest(body)
@@ -3724,12 +3724,12 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       path: API_GATEWAY_API.mcp,
       auth: 'anonymous',
       handler: async (req, res) => {
+        if (await requireGatewayKey(req, res) === undefined) return
         if (req.method !== 'POST') {
           res.setHeader('Allow', 'POST')
           writeJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Method not allowed: use POST for MCP JSON-RPC' } })
           return
         }
-        if (await requireGatewayKey(req, res) === undefined) return
         const body = await readJsonBody(req, MAX_JSON_BODY_BYTES)
         if (body === undefined) {
           writeJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
