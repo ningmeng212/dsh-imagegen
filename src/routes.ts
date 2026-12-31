@@ -64,9 +64,10 @@ import {
   reserveRemoteDeviceQuota,
   revokeRemoteDevice,
   revokeRemoteInvite,
+  updateRemoteDevice,
   verifyRemoteDevice,
 } from './remote-invites.ts'
-import type { InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteOverview } from './protocol.ts'
+import type { InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteDeviceUpdateInput, RemoteInviteOverview } from './protocol.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
 import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
@@ -916,6 +917,25 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       ...typeof body?.totalQuota === 'number' ? { totalQuota: body.totalQuota } : {},
       ...sizes === undefined ? {} : { sizes },
       ...models === undefined ? {} : { models },
+    }
+  }
+  const remoteInviteDeviceUpdateInput = (body: Record<string, unknown> | undefined): { input?: RemoteInviteDeviceUpdateInput; error?: string } => {
+    const deviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : ''
+    if (deviceId === '') return { error: 'deviceId is required' }
+    if (body?.paused !== undefined && typeof body.paused !== 'boolean') return { error: 'paused must be a boolean' }
+    if (body?.dailyQuota !== undefined && (typeof body.dailyQuota !== 'number' || !Number.isFinite(body.dailyQuota))) return { error: 'dailyQuota must be a number' }
+    if (body?.totalQuota !== undefined && (typeof body.totalQuota !== 'number' || !Number.isFinite(body.totalQuota))) return { error: 'totalQuota must be a number' }
+    const paused = body?.paused as boolean | undefined
+    const dailyQuota = body?.dailyQuota as number | undefined
+    const totalQuota = body?.totalQuota as number | undefined
+    if (paused === undefined && dailyQuota === undefined && totalQuota === undefined) return { error: 'paused or quota is required' }
+    return {
+      input: {
+        deviceId,
+        ...paused === undefined ? {} : { paused },
+        ...dailyQuota === undefined ? {} : { dailyQuota },
+        ...totalQuota === undefined ? {} : { totalQuota },
+      },
     }
   }
   const portalGallery = async (): Promise<{ entries: InvitePortalGalleryEntry[]; files: Set<string> }> => {
@@ -3153,6 +3173,29 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
       },
     },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.device,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const parsed = remoteInviteDeviceUpdateInput(body)
+        if (parsed.input === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: parsed.error ?? 'invalid device update' })
+          return
+        }
+        try {
+          const updated = await updateRemoteDevice(parsed.input.deviceId, {
+            ...parsed.input.paused === undefined ? {} : { paused: parsed.input.paused },
+            ...parsed.input.dailyQuota === undefined ? {} : { dailyQuota: parsed.input.dailyQuota },
+            ...parsed.input.totalQuota === undefined ? {} : { totalQuota: parsed.input.totalQuota },
+          })
+          writeJson(res, 200, { ok: true, overview: { ...updated, trustedHost: remoteAccess() === 'trusted-host' } })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof RemoteInviteError ? error.code : 'remote-device-update-failed', message: messageOf(error) })
+        }
+      },
+    },
     // ------------------------------------------------ guest invite portal
     {
       kind: 'exact',
@@ -3441,6 +3484,39 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, overview: await inviteOverview() })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'remote-invite-revoke-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.manageDevice,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        if (guest.device.scope !== 'manage') {
+          writeInviteError(res, 403, 'invite-no-manage', '当前邀请没有管理权限')
+          return
+        }
+        const body = await readJsonBody(req)
+        const parsed = remoteInviteDeviceUpdateInput(body)
+        if (parsed.input === undefined) {
+          writeInviteError(res, 400, 'bad-request', parsed.error ?? 'invalid device update')
+          return
+        }
+        try {
+          const updated = await updateRemoteDevice(parsed.input.deviceId, {
+            ...parsed.input.paused === undefined ? {} : { paused: parsed.input.paused },
+            ...parsed.input.dailyQuota === undefined ? {} : { dailyQuota: parsed.input.dailyQuota },
+            ...parsed.input.totalQuota === undefined ? {} : { totalQuota: parsed.input.totalQuota },
+          }, undefined, undefined, guest.device.name)
+          writeJson(res, 200, { ok: true, overview: { ...await inviteOverview(), ...updated, trustedHost: remoteAccess() === 'trusted-host' } })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof RemoteInviteError ? error.code : 'remote-device-update-failed', message: messageOf(error) })
         }
       },
     },

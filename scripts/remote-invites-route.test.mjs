@@ -88,6 +88,8 @@ test('owner creates invite; remote guest redeems it, sees gallery, and cannot re
   assert.ok(portal.text.includes('邀请管理'))
   assert.ok(portal.text.includes('每日生成上限'))
   assert.ok(portal.text.includes('允许的模型'))
+  assert.ok(portal.text.includes('限额'))
+  assert.ok(portal.text.includes('暂停'))
   assert.ok(portal.headers['content-security-policy'].includes("default-src 'none'"))
 
   const redeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
@@ -385,4 +387,85 @@ test('guest total quota and size allow-list limit session options and generation
   assert.equal(blocked.status, 429)
   assert.equal(blocked.body.code, 'total-quota-exceeded')
   assert.equal(attempts, 1)
+})
+
+test('owner and manage scope can pause, resume, and set per-device limits', async () => {
+  const routes = fixture()
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '受控终端', scope: 'generate', ttlHours: 2, maxUses: 1, dailyQuota: 1 }, ...owner,
+  })
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '被控设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const guest = { headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' }
+  const before = await invoke(routeOf(routes, REMOTE_INVITE_API.overview), { method: 'GET', ...owner })
+  const device = before.body.devices.find(item => item.name === '被控设备')
+  assert.ok(device)
+
+  const paused = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
+    body: { deviceId: device.id, paused: true }, ...owner,
+  })
+  assert.equal(paused.status, 200)
+  assert.equal(paused.body.ok, true)
+  assert.equal(paused.body.overview.devices.find(item => item.id === device.id).pausedAt !== undefined, true)
+  const blockedSession = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.equal(blockedSession.status, 401)
+
+  const resumed = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
+    body: { deviceId: device.id, paused: false, dailyQuota: 3, totalQuota: 4 }, ...owner,
+  })
+  assert.equal(resumed.status, 200)
+  const updated = resumed.body.overview.devices.find(item => item.id === device.id)
+  assert.equal(updated.pausedAt, undefined)
+  assert.equal(updated.dailyQuota, 3)
+  assert.equal(updated.totalQuota, 4)
+  assert.ok(resumed.body.overview.audit.some(event => event.action === 'device-paused' && event.name === '被控设备'))
+  assert.ok(resumed.body.overview.audit.some(event => event.action === 'device-resumed' && event.name === '被控设备'))
+  assert.ok(resumed.body.overview.audit.some(event => event.action === 'device-updated' && event.name === '被控设备'))
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.equal(session.status, 200)
+  assert.equal(session.body.device.dailyQuota, 3)
+  assert.equal(session.body.device.totalQuota, 4)
+
+  const invalid = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
+    body: { deviceId: device.id }, ...owner,
+  })
+  assert.equal(invalid.body.ok, false)
+  assert.equal(invalid.body.code, 'bad-request')
+  const missing = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
+    body: { deviceId: 'missing', paused: true }, ...owner,
+  })
+  assert.equal(missing.body.ok, false)
+  assert.equal(missing.body.code, 'device-not-found')
+
+  const manageInvite = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '管理控制', scope: 'manage', ttlHours: 2, maxUses: 1 }, ...owner,
+  })
+  const manageRedeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: manageInvite.body.code, name: '管理控制设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const manageCookie = String(manageRedeem.headers['set-cookie']).split(';')[0]
+  const manager = { headers: { cookie: manageCookie }, host: 'images.example', remoteAddress: '203.0.113.9' }
+  const managed = await invoke(routeOf(routes, REMOTE_INVITE_API.manageDevice), {
+    body: { deviceId: device.id, paused: true }, ...manager,
+  })
+  assert.equal(managed.status, 200)
+  assert.equal(managed.body.ok, true)
+  assert.equal(managed.body.overview.devices.find(item => item.id === device.id).pausedAt !== undefined, true)
+  assert.ok(managed.body.overview.audit.some(event => event.action === 'device-paused' && event.actor === '管理控制设备'))
+
+  const readOnly = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: (await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+      body: { name: '只读控制', scope: 'read-only', ttlHours: 1, maxUses: 1 }, ...owner,
+    })).body.code, name: '只读设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const readOnlyCookie = String(readOnly.headers['set-cookie']).split(';')[0]
+  const denied = await invoke(routeOf(routes, REMOTE_INVITE_API.manageDevice), {
+    body: { deviceId: device.id, paused: false },
+    headers: { cookie: readOnlyCookie }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.body.code, 'invite-no-manage')
 })

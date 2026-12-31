@@ -20,7 +20,9 @@ export function inviteUsageCsv(devices: RemoteDeviceRecord[], now = Date.now()):
     const dailyLimit = device.dailyQuota ?? 0
     const totalLimit = device.totalQuota ?? 0
     const usedTotal = device.usageTotal ?? 0
-    const status = device.revokedAt !== undefined ? 'revoked' : device.expiresAt <= now ? 'expired' : 'active'
+    const status = device.revokedAt !== undefined ? 'revoked'
+      : device.expiresAt <= now ? 'expired'
+        : device.pausedAt !== undefined ? 'paused' : 'active'
     return [
       device.name,
       device.scope,

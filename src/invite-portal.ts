@@ -16,6 +16,7 @@ const PORTAL_PATHS = {
   manage: REMOTE_INVITE_API.manage,
   manageCreate: REMOTE_INVITE_API.manageCreate,
   manageRevoke: REMOTE_INVITE_API.manageRevoke,
+  manageDevice: REMOTE_INVITE_API.manageDevice,
   signout: REMOTE_INVITE_API.signout,
 }
 
@@ -196,6 +197,9 @@ button:disabled { opacity:.55; cursor:default; }
     if (action === 'invite-revoked') return '撤销邀请';
     if (action === 'device-revoked') return '撤销设备';
     if (action === 'device-denied') return '拒绝设备';
+    if (action === 'device-paused') return '暂停设备';
+    if (action === 'device-resumed') return '恢复设备';
+    if (action === 'device-updated') return '修改设备限额';
     return action;
   }
   function fillSelect(select, values, selected) {
@@ -294,9 +298,23 @@ button:disabled { opacity:.55; cursor:default; }
       } else {
         var today = new Date().toISOString().slice(0, 10);
         var used = record.usageDay === today ? (record.usageCount || 0) : 0;
-        setText(meta, scopeLabel(record.scope) + quota + totalQuota + ' · 今日已用 ' + used + ' 次 · 累计已用 ' + (record.usageTotal || 0) + ' 次' + sizeText + modelText + ' · 最近活动 ' + formatTime(record.lastSeenAt || record.createdAt) + (record.revokedAt ? ' · 已撤销' : ''));
+        setText(meta, scopeLabel(record.scope) + quota + totalQuota + ' · 今日已用 ' + used + ' 次 · 累计已用 ' + (record.usageTotal || 0) + ' 次' + sizeText + modelText + ' · 最近活动 ' + formatTime(record.lastSeenAt || record.createdAt) + (record.revokedAt ? ' · 已撤销' : record.pausedAt ? ' · 已暂停' : ''));
       }
       info.append(title, meta);
+      var actions = document.createElement('div'); actions.className = 'row';
+      if (kind === 'device' && !record.revokedAt) {
+        var pause = document.createElement('button');
+        pause.type = 'button'; pause.className = 'secondary';
+        setText(pause, record.pausedAt ? '恢复' : '暂停');
+        pause.dataset[record.pausedAt ? 'resumeDevice' : 'pauseDevice'] = record.id;
+        var limits = document.createElement('button');
+        limits.type = 'button'; limits.className = 'secondary';
+        setText(limits, '限额');
+        limits.dataset.quotaDevice = record.id;
+        limits.dataset.dailyQuota = String(record.dailyQuota || 0);
+        limits.dataset.totalQuota = String(record.totalQuota || 0);
+        actions.append(pause, limits);
+      }
       var button = document.createElement('button');
       button.type = 'button'; button.className = 'secondary';
       setText(button, record.revokedAt ? '已撤销' : '撤销');
@@ -304,7 +322,8 @@ button:disabled { opacity:.55; cursor:default; }
       if (!record.revokedAt) {
         button.dataset[kind === 'invite' ? 'revokeInvite' : 'revokeDevice'] = record.id;
       }
-      item.append(info, button);
+      actions.appendChild(button);
+      item.append(info, actions);
       container.appendChild(item);
     });
   }
@@ -405,8 +424,50 @@ button:disabled { opacity:.55; cursor:default; }
   document.addEventListener('click', async function (event) {
     var target = event.target;
     if (!target || !target.dataset) return;
+    var pauseId = target.dataset.pauseDevice;
+    var resumeId = target.dataset.resumeDevice;
+    var quotaId = target.dataset.quotaDevice;
     var inviteId = target.dataset.revokeInvite;
     var deviceId = target.dataset.revokeDevice;
+    if (quotaId) {
+      var dailyText = window.prompt('每日次数上限（0 表示不限）', target.dataset.dailyQuota || '0');
+      if (dailyText === null) return;
+      var totalText = window.prompt('总次数上限（0 表示不限）', target.dataset.totalQuota || '0');
+      if (totalText === null) return;
+      var dailyQuota = Number(dailyText);
+      var totalQuota = Number(totalText);
+      if (!Number.isInteger(dailyQuota) || dailyQuota < 0 || dailyQuota > 1000
+        || !Number.isInteger(totalQuota) || totalQuota < 0 || totalQuota > 10000) {
+        setText($('manage-error'), '限额需为整数：每日 0–1000，总计 0–10000');
+        return;
+      }
+      target.disabled = true;
+      try {
+        await request(API.manageDevice, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ deviceId: quotaId, dailyQuota: dailyQuota, totalQuota: totalQuota })
+        });
+        await loadManage();
+      } catch (error) {
+        setText($('manage-error'), error.message || String(error));
+        target.disabled = false;
+      }
+      return;
+    }
+    if (pauseId || resumeId) {
+      target.disabled = true;
+      try {
+        await request(API.manageDevice, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ deviceId: pauseId || resumeId, paused: Boolean(pauseId) })
+        });
+        await loadManage();
+      } catch (error) {
+        setText($('manage-error'), error.message || String(error));
+        target.disabled = false;
+      }
+      return;
+    }
     if (!inviteId && !deviceId) return;
     if (!window.confirm(inviteId ? '撤销这个邀请以及它签发的设备？' : '撤销这个设备？')) return;
     target.disabled = true;

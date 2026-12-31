@@ -46,13 +46,19 @@ function portalUrl(): string {
   return `${window.location.origin}${REMOTE_INVITE_API.portal}`
 }
 
-function auditKey(action: RemoteInviteAuditAction): 'remoteInvites.audit.invite-created' | 'remoteInvites.audit.invite-redeemed' | 'remoteInvites.audit.invite-revoked' | 'remoteInvites.audit.device-revoked' | 'remoteInvites.audit.device-denied' {
+function auditKey(action: RemoteInviteAuditAction):
+  | 'remoteInvites.audit.invite-created' | 'remoteInvites.audit.invite-redeemed' | 'remoteInvites.audit.invite-revoked'
+  | 'remoteInvites.audit.device-revoked' | 'remoteInvites.audit.device-denied'
+  | 'remoteInvites.audit.device-paused' | 'remoteInvites.audit.device-resumed' | 'remoteInvites.audit.device-updated' {
   switch (action) {
     case 'invite-created': return 'remoteInvites.audit.invite-created'
     case 'invite-redeemed': return 'remoteInvites.audit.invite-redeemed'
     case 'invite-revoked': return 'remoteInvites.audit.invite-revoked'
     case 'device-revoked': return 'remoteInvites.audit.device-revoked'
     case 'device-denied': return 'remoteInvites.audit.device-denied'
+    case 'device-paused': return 'remoteInvites.audit.device-paused'
+    case 'device-resumed': return 'remoteInvites.audit.device-resumed'
+    case 'device-updated': return 'remoteInvites.audit.device-updated'
   }
 }
 
@@ -73,6 +79,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
   const [models, setModels] = useState('')
   const [created, setCreated] = useState<CreatedInvite | null>(null)
   const [copied, setCopied] = useState<'code' | 'link' | null>(null)
+  const [editingDevice, setEditingDevice] = useState<{ id: string; daily: string; total: string } | null>(null)
 
   const refresh = async (): Promise<void> => {
     setLoading(true)
@@ -174,6 +181,37 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
     } finally {
       setBusy(false)
     }
+  }
+
+  const updateDevice = async (
+    deviceId: string,
+    patch: { paused?: boolean; dailyQuota?: number; totalQuota?: number },
+  ): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      setOverview(await api.remoteInviteUpdateDevice({ deviceId, ...patch }))
+      setEditingDevice(null)
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveDeviceLimits = async (): Promise<void> => {
+    if (editingDevice === null) return
+    const daily = Number(editingDevice.daily)
+    const total = Number(editingDevice.total)
+    if (!Number.isInteger(daily) || daily < 0 || daily > 1000) {
+      setError(t('remoteInvites.dailyQuotaInvalid'))
+      return
+    }
+    if (!Number.isInteger(total) || total < 0 || total > 10000) {
+      setError(t('remoteInvites.totalQuotaInvalid'))
+      return
+    }
+    await updateDevice(editingDevice.id, { dailyQuota: daily, totalQuota: total })
   }
 
   const invites = overview?.invites ?? []
@@ -340,11 +378,14 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
               {devices.map((device: RemoteDeviceRecord) => {
                 const usedToday = device.usageDay === today ? device.usageCount ?? 0 : 0
                 const limit = device.dailyQuota ?? 0
+                const status = device.revokedAt !== undefined ? 'revoked'
+                  : device.expiresAt <= Date.now() ? 'expired'
+                    : device.pausedAt !== undefined ? 'paused' : 'active'
                 return (
                 <li key={device.id} className={css.item}>
                   <div className={css.itemMain}>
                     <span className={css.itemName}>{device.name}</span>
-                    <span className={css.badge}>{device.revokedAt !== undefined ? t('remoteInvites.status.revoked') : device.expiresAt <= Date.now() ? t('remoteInvites.status.expired') : t('remoteInvites.status.active')}</span>
+                    <span className={css.badge}>{t(`remoteInvites.status.${status}`)}</span>
                   </div>
                   <p className={css.itemMeta}>
                     {scopeLabel(device.scope)}
@@ -359,9 +400,41 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                     {' · '}{t('remoteInvites.lastSeen', { time: device.lastSeenAt === undefined ? t('remoteInvites.never') : formatTime(device.lastSeenAt) })}
                   </p>
                   {device.revokedAt === undefined ? (
-                    <button type="button" className={css.textButton} disabled={busy} onClick={() => { void revoke({ deviceId: device.id }) }}>
-                      {t('remoteInvites.revoke')}
-                    </button>
+                    <div className={css.deviceActions}>
+                      <button type="button" className={css.secondary} disabled={busy}
+                        onClick={() => { void updateDevice(device.id, { paused: device.pausedAt === undefined }) }}>
+                        {device.pausedAt === undefined ? t('remoteInvites.pause') : t('remoteInvites.resume')}
+                      </button>
+                      <button type="button" className={css.secondary} disabled={busy}
+                        onClick={() => { setEditingDevice({ id: device.id, daily: String(device.dailyQuota ?? 0), total: String(device.totalQuota ?? 0) }) }}>
+                        {t('remoteInvites.configure')}
+                      </button>
+                      <button type="button" className={css.textButton} disabled={busy} onClick={() => { void revoke({ deviceId: device.id }) }}>
+                        {t('remoteInvites.revoke')}
+                      </button>
+                    </div>
+                  ) : null}
+                  {editingDevice !== null && editingDevice.id === device.id ? (
+                    <div className={css.deviceEditor}>
+                      <label className={css.field}>
+                        {t('remoteInvites.deviceDailyLimit')}
+                        <input type="number" min={0} max={1000} value={editingDevice.daily}
+                          onChange={event => { setEditingDevice({ ...editingDevice, daily: event.target.value }) }} />
+                      </label>
+                      <label className={css.field}>
+                        {t('remoteInvites.deviceTotalLimit')}
+                        <input type="number" min={0} max={10000} value={editingDevice.total}
+                          onChange={event => { setEditingDevice({ ...editingDevice, total: event.target.value }) }} />
+                      </label>
+                      <div className={css.deviceActions}>
+                        <button type="button" className={css.primary} disabled={busy} onClick={() => { void saveDeviceLimits() }}>
+                          {t('remoteInvites.saveLimits')}
+                        </button>
+                        <button type="button" className={css.secondary} disabled={busy} onClick={() => { setEditingDevice(null) }}>
+                          {t('remoteInvites.cancel')}
+                        </button>
+                      </div>
+                    </div>
                   ) : null}
                 </li>
                 )

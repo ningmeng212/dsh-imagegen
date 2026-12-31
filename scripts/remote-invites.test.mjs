@@ -16,6 +16,7 @@ import {
   reserveRemoteDeviceQuota,
   revokeRemoteDevice,
   revokeRemoteInvite,
+  updateRemoteDevice,
   verifyRemoteDevice,
 } from '../src/remote-invites.ts'
 
@@ -170,4 +171,40 @@ test('total quota and size allow-list are inherited and enforced across UTC days
   const listed = await listRemoteInvites(root)
   assert.equal(listed.devices[0].usageTotal, 2)
   assert.deepEqual(listed.devices[0].sizes, ['1:1', '16:9', 'bad'])
+})
+
+test('devices can be paused, resumed, and given per-device limit overrides', async () => {
+  const root = await tempRoot()
+  const now = Date.UTC(2026, 0, 15, 10, 0, 0)
+  const created = await createRemoteInvite({
+    name: '可控设备', scope: 'generate', ttlHours: 48, maxUses: 1,
+    dailyQuota: 1, totalQuota: 1,
+  }, root, now)
+  const redeemed = await redeemRemoteInvite(created.code, '受控终端', root, now + 1000)
+  const id = redeemed.device.id
+  const cookie = `${id}.${redeemed.token}`
+
+  const paused = await updateRemoteDevice(id, { paused: true }, root, now + 2000)
+  assert.equal(paused.devices.find(device => device.id === id)?.pausedAt, now + 2000)
+  assert.equal(await verifyRemoteDevice(cookie, root, now + 3000), undefined)
+  await assert.rejects(() => reserveRemoteDeviceQuota(id, root, now + 3500), error => error.code === 'invite-unauthorized')
+
+  const resumed = await updateRemoteDevice(id, { paused: false, dailyQuota: 3, totalQuota: 5 }, root, now + 4000)
+  const updated = resumed.devices.find(device => device.id === id)
+  assert.equal(updated?.pausedAt, undefined)
+  assert.equal(updated?.dailyQuota, 3)
+  assert.equal(updated?.totalQuota, 5)
+  assert.ok(await verifyRemoteDevice(cookie, root, now + 5000) !== undefined)
+  const first = await reserveRemoteDeviceQuota(id, root, now + 6000)
+  assert.deepEqual(first, { allowed: true, limit: 3, used: 1, remaining: 2, totalLimit: 5, totalUsed: 1, totalRemaining: 4 })
+
+  const cleared = await updateRemoteDevice(id, { dailyQuota: 0, totalQuota: 0 }, root, now + 7000)
+  const unlimited = cleared.devices.find(device => device.id === id)
+  assert.equal(unlimited?.dailyQuota, undefined)
+  assert.equal(unlimited?.totalQuota, undefined)
+  assert.ok(cleared.audit.some(event => event.action === 'device-paused'))
+  assert.ok(cleared.audit.some(event => event.action === 'device-resumed'))
+  assert.ok(cleared.audit.some(event => event.action === 'device-updated'))
+
+  await assert.rejects(() => updateRemoteDevice('missing', { paused: true }, root, now), error => error.code === 'device-not-found')
 })
