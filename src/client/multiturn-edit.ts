@@ -107,6 +107,22 @@ export function multiTurnBranchPaths(rounds: MultiTurnRound[]): MultiTurnBranchP
   return multiTurnLeaves(rounds).map(leaf => ({ leafId: leaf.id, leaf, path: multiTurnPath(rounds, leaf.id) }))
 }
 
+/**
+ * Pick two distinct retained leaves for the A/B slider. Invalid or duplicate
+ * selections fall back to the first two leaves in stored order.
+ */
+export function resolveMultiTurnBranchPair(
+  leaves: MultiTurnRound[],
+  first?: string | null,
+  second?: string | null,
+): { a: string; b: string } | undefined {
+  if (leaves.length < 2) return undefined
+  const a = leaves.find(leaf => leaf.id === first)?.id ?? leaves[0].id
+  const b = leaves.find(leaf => leaf.id === second && leaf.id !== a)?.id
+    ?? leaves.find(leaf => leaf.id !== a)?.id
+  return b === undefined ? undefined : { a, b }
+}
+
 export function buildMultiTurnRequest(current: GeneratedImage, instruction: string, base: MultiTurnBase): GenerateRequest {
   const prompt = instruction.trim()
   const request: GenerateRequest = {

@@ -35,6 +35,49 @@
 .compareHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .compareHead strong { font-size: 12px; font-weight: 600; }
 .compareColumn .image { max-height: 200px; }
+.rounds[data-multiturn-slider] { overflow-x: hidden; }
+.sliderBox { display: grid; gap: 10px; width: 100%; }
+.sliderStage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: clamp(210px, 40vh, 360px);
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 12px;
+  background: repeating-conic-gradient(#eceef3 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+}
+.sliderStage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.sliderBadgeA, .sliderBadgeB {
+  position: absolute;
+  top: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 62%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.sliderBadgeA { left: 8px; }
+.sliderBadgeB { right: 8px; }
+.sliderRange { width: 100%; margin: 0; accent-color: var(--dsw-alias-brand-primary, #3859bf); }
+.sliderControls { display: flex; flex-wrap: wrap; gap: 10px; }
+.sliderField { display: flex; align-items: center; gap: 6px; flex: 1 1 180px; min-width: 0; color: var(--dsw-alias-label-secondary, #5f6070); font-size: 12px; font-weight: 600; }
+.sliderField select {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  font: inherit;
+  font-weight: 400;
+}
+.sliderActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .round { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1, #d5d5db); border-radius: 12px; background: var(--dsw-alias-bg-layer-1, Canvas); }
 .round[data-multiturn-active] { border-color: var(--dsw-alias-brand-primary, #3859bf); }
 .roundActions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -79,4 +122,5 @@
   .image { max-height: 220px; }
   .compareGrid { grid-auto-columns: minmax(170px, 82vw); }
   .compareColumn .image { max-height: 180px; }
+  .sliderStage { height: clamp(180px, 34vh, 280px); }
 }

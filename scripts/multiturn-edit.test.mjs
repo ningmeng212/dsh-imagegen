@@ -10,6 +10,7 @@ import {
   multiTurnBranchPaths,
   multiTurnLeaves,
   multiTurnPath,
+  resolveMultiTurnBranchPair,
   validateMultiTurnInstruction,
 } from '../src/client/multiturn-edit.ts'
 
@@ -100,6 +101,12 @@ test('branches keep sibling paths and switch between leaves without losing turns
     { leafId: 'turn-2', ids: ['initial', 'turn-1', 'turn-2'] },
     { leafId: 'turn-2b', ids: ['initial', 'turn-1', 'turn-2b'] },
   ])
+  const leafRounds = multiTurnLeaves(rounds)
+  assert.deepEqual(resolveMultiTurnBranchPair(leafRounds), { a: 'turn-2', b: 'turn-2b' })
+  assert.deepEqual(resolveMultiTurnBranchPair(leafRounds, 'turn-2b', undefined), { a: 'turn-2b', b: 'turn-2' })
+  assert.deepEqual(resolveMultiTurnBranchPair(leafRounds, 'missing', 'turn-2b'), { a: 'turn-2', b: 'turn-2b' })
+  assert.deepEqual(resolveMultiTurnBranchPair(leafRounds, 'turn-2', 'turn-2'), { a: 'turn-2', b: 'turn-2b' })
+  assert.equal(resolveMultiTurnBranchPair([first]), undefined)
 
   const third = createMultiTurnRound('with a bag', image, 5000, 'turn-3b', 'turn-2b')
   assert.deepEqual(multiTurnPath(rounds, 'missing'), [])
