@@ -26,6 +26,7 @@ import { OutpaintDialog } from './OutpaintDialog.tsx'
 import { createOutpaintAssets, type OutpaintRatio } from './outpaint.ts'
 import { RepairDialog } from './RepairDialog.tsx'
 import type { RepairPreset } from './repair.ts'
+import { MultiTurnEditDialog } from './MultiTurnEditDialog.tsx'
 import { removeBackgroundFromSrc } from './background-removal.ts'
 import { DataFolderDialog } from './DataFolderDialog.tsx'
 import { ComplianceDialog } from './ComplianceDialog.tsx'
@@ -1067,6 +1068,7 @@ export function ImageGenPanel(props: {
   const [outpaintError, setOutpaintError] = useState('')
   const [repairTarget, setRepairTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
   const [watermarkTarget, setWatermarkTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
+  const [multiTurnTarget, setMultiTurnTarget] = useState<GeneratedImage | null>(null)
   const [backgroundBusy, setBackgroundBusy] = useState(false)
   const pendingEditMaskRef = useRef<{ dataUrl: string; mask: string } | null>(null)
   const pendingMaskOpenRef = useRef(false)
@@ -1143,6 +1145,7 @@ export function ImageGenPanel(props: {
           { id: 'redact', label: tt('redact.menu'), onSelect: () => { setRedactTarget(image) } },
           { id: 'outpaint', label: tt('outpaint.menu'), onSelect: () => { setImageMenu(null); setOutpaintError(''); setOutpaintTarget({ image, source: request }) } },
           { id: 'repair', label: tt('repair.menu'), onSelect: () => { setImageMenu(null); setRepairTarget({ image, source: request }) } },
+          { id: 'multiturn', label: tt('multiturn.menu'), onSelect: () => { setImageMenu(null); setMultiTurnTarget(image) } },
           { id: 'watermark', label: tt('watermark.menu'), onSelect: () => { setImageMenu(null); setWatermarkTarget({ image, source: request }) } },
           { id: 'remove-background', label: backgroundBusy ? tt('removal.busy') : tt('removal.menu'), disabled: backgroundBusy, onSelect: () => { void removeImageBackground(image) } },
           ...(privacyMode ? [] : [{ id: 'share', label: tt('share.image'), onSelect: () => { setShareImage(image) } }]),
@@ -5759,6 +5762,16 @@ export function ImageGenPanel(props: {
         onApply={ratio => { void applyOutpaint(ratio) }} /> : null}
       {repairTarget !== null ? <RepairDialog src={srcOf(repairTarget.image)} onClose={() => { setRepairTarget(null) }}
         onApply={preset => { applyRepair(preset) }} /> : null}
+      {multiTurnTarget !== null ? <MultiTurnEditDialog api={api} image={multiTurnTarget} src={srcOf(multiTurnTarget)}
+        base={{
+          model: smartRoute ? 'auto' : model,
+          size,
+          quality: activeQuality,
+          ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+          detail,
+          ...(smartRoute ? { autoRoute: true } : { channelId: modelChannelId }),
+        }}
+        onClose={() => { setMultiTurnTarget(null) }} /> : null}
       {active && dataFolderView !== null ? <DataFolderDialog api={api} folder={dataFolderView.folder} path={dataFolderView.path} onClose={() => { setDataFolderView(null) }} /> : null}
       {watermarkTarget !== null ? <BrandWatermarkDialog src={srcOf(watermarkTarget.image)}
         onClose={() => { setWatermarkTarget(null) }}
