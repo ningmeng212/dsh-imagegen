@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import test from 'node:test'
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imagegen-invite-routes-'))
+process.env.DSH_HOME = root
+const { makeRoutes } = await import('../lib/index.js')
+const { REMOTE_INVITE_API } = await import('../src/protocol.ts')
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+const galleryEntry = {
+  id: 'gallery-1', createdAt: 1700000000000, mode: 'text', model: 'test-model', prompt: 'private prompt',
+  title: '公开标题', size: '1:1', quality: 'auto', detail: '', n: 1,
+  images: [{ url: '/api/dsh-imagegen/gallery/image/a.png', mime: 'image/png', width: 1, height: 1 }],
+}
+
+function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry] } = {}) {
+  return makeRoutes({
+    resolve: () => ({ apiUrl: '', apiKey: '' }),
+    resolveChannels: () => ({ channels: [{ id: 'ch', name: 'Ch', preset: '', apiUrl: 'https://up.example/v1', apiKey: 'k', apiUrlFull: false, models: [{ alias: 'test-model', id: 'test-model' }] }], defaultChannelId: 'ch' }),
+    resolveRemoteAccess: () => mode,
+    resolveConnection: () => ({ browserPeer: { id: 'owner' }, admit: () => ({ peer: { id: 'owner' } }) }),
+    settings: { writable: true, describe: () => [], mutate: async () => {} },
+    history: { list: async () => [], append: async () => [], remove: async () => [], removeMany: async () => [], clear: async () => [], readImage: async () => undefined },
+    gallery: {
+      list: async () => galleryList,
+      listContents: async () => ({ entries: galleryList, folders: [] }),
+      append: async () => ({ entries: [], added: false }),
+      remove: async () => [],
+      clear: async () => [],
+      readImage: async file => file === 'a.png' ? { data: Buffer.from(png, 'base64'), mime: 'image/png' } : undefined,
+    },
+    runtime: runtime ?? { run: async () => ({ images: [] }), queue: { setConcurrency() {} } },
+  })
+}
+
+async function invoke(route, { method = 'POST', body, headers = {}, remoteAddress = '127.0.0.1', host = 'localhost' } = {}) {
+  const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
+  const req = Readable.from(chunks)
+  const origin = headers.origin ?? (host === 'localhost' ? 'http://localhost' : `https://${host}`)
+  Object.assign(req, {
+    headers: { host, origin, 'content-type': 'application/json', ...headers },
+    socket: { remoteAddress },
+    method,
+    url: route.path,
+  })
+  let status = 0
+  let responseHeaders = {}
+  let content = Buffer.alloc(0)
+  const res = {
+    setHeader(name, value) { responseHeaders[String(name).toLowerCase()] = value },
+    writeHead(code, values) { status = code; for (const [key, value] of Object.entries(values ?? {})) responseHeaders[key.toLowerCase()] = value },
+    end(value) { if (value !== undefined) content = Buffer.isBuffer(value) ? value : Buffer.from(String(value)) },
+  }
+  await route.handler(req, res)
+  const text = content.toString('utf8')
+  let parsed
+  try { parsed = JSON.parse(text) } catch { /* non-JSON (portal HTML) */ }
+  return { status, headers: responseHeaders, text, body: parsed }
+}
+
+const routeOf = (routes, pathName) => routes.find(route => route.path === pathName)
+
+test('owner creates invite; remote guest redeems it, sees gallery, and cannot read metadata secrets', async () => {
+  const routes = fixture()
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const overview = routeOf(routes, REMOTE_INVITE_API.overview)
+  const before = await invoke(overview, { method: 'GET', ...owner })
+  assert.equal(before.status, 200)
+  assert.equal(before.body.trustedHost, true)
+  assert.equal(before.body.invites.length, 0)
+
+  const create = routeOf(routes, REMOTE_INVITE_API.create)
+  const created = await invoke(create, { body: { name: '手机', scope: 'generate', ttlHours: 1, maxUses: 2 }, ...owner })
+  assert.equal(created.status, 200)
+  assert.equal(created.body.ok, true)
+  assert.match(created.body.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/)
+  assert.equal(JSON.stringify(created.body).includes('codeHash'), false)
+
+  const portal = await invoke(routeOf(routes, REMOTE_INVITE_API.portal), { method: 'GET', host: 'images.example', remoteAddress: '203.0.113.9' })
+  assert.equal(portal.status, 200)
+  assert.match(portal.headers['content-type'], /text\/html/)
+  assert.ok(portal.text.includes('DSH 生图'))
+  assert.ok(portal.headers['content-security-policy'].includes("default-src 'none'"))
+
+  const redeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '客厅平板' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(redeem.status, 200)
+  assert.equal(redeem.body.ok, true)
+  const cookie = String(redeem.headers['set-cookie'] ?? '')
+  assert.match(cookie, /dsh_imagegen_invite=/)
+  assert.match(cookie, /HttpOnly/)
+  assert.match(cookie, /SameSite=Strict/)
+  const cookieHeader = cookie.split(';')[0]
+
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' })
+  assert.equal(session.status, 200)
+  assert.deepEqual(session.body.device, { name: '客厅平板', scope: 'generate', expiresAt: session.body.device.expiresAt })
+  assert.deepEqual(session.body.models, ['test-model'])
+  assert.deepEqual(session.body.gallery, [{
+    id: 'gallery-1', createdAt: 1700000000000, title: '公开标题', model: 'test-model', size: '1:1',
+    images: [{ index: 0, url: '/api/dsh-imagegen/invite/image/a.png', mime: 'image/png', width: 1, height: 1 }],
+  }])
+  assert.equal(JSON.stringify(session.body).includes('private prompt'), false)
+
+  const image = await invoke(routeOf(routes, REMOTE_INVITE_API.image), {
+    method: 'GET', headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  // Prefix route URL is resolved by image path on the request, not route.path.
+  assert.equal(image.status, 404) // without the file suffix; fetch the real path below
+  const imageReq = routeOf(routes, REMOTE_INVITE_API.image)
+  const req = Readable.from([])
+  Object.assign(req, {
+    headers: { host: 'images.example', origin: 'https://images.example', cookie: cookieHeader },
+    socket: { remoteAddress: '203.0.113.9' }, method: 'GET', url: '/api/dsh-imagegen/invite/image/a.png',
+  })
+  let imageStatus = 0
+  let imageBody = Buffer.alloc(0)
+  const res = { setHeader() {}, writeHead(code) { imageStatus = code }, end(value) { if (value) imageBody = Buffer.isBuffer(value) ? value : Buffer.from(String(value)) } }
+  await imageReq.handler(req, res)
+  assert.equal(imageStatus, 200)
+  assert.equal(imageBody.length, Buffer.from(png, 'base64').length)
+
+  const other = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: 'B' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(other.status, 200)
+  const third = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: 'C' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(third.status, 400)
+  assert.equal(third.body.code, 'invite-exhausted')
+})
+
+test('read-only invite can view but cannot generate; revocation blocks the device cookie', async () => {
+  let captured
+  const runtime = { run: async request => { captured = request; return { images: [{ b64: png, mime: 'image/png', width: 1, height: 1 }] } }, queue: { setConcurrency() {} } }
+  const routes = fixture({ runtime })
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), { body: { name: '只读', scope: 'read-only', ttlHours: 1, maxUses: 1 }, ...owner })
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '只读设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const denied = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'test', size: '1:1', quality: 'auto', n: 1 }, headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.body.code, 'invite-read-only')
+  assert.equal(captured, undefined)
+
+  const overview = await invoke(routeOf(routes, REMOTE_INVITE_API.overview), { method: 'GET', ...owner })
+  const device = overview.body.devices.find(item => item.name === '只读设备')
+  assert.ok(device)
+  const revoked = await invoke(routeOf(routes, REMOTE_INVITE_API.revoke), { body: { deviceId: device.id }, ...owner })
+  assert.equal(revoked.status, 200)
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' })
+  assert.equal(session.status, 401)
+})
+
+test('generate-scope guest gets a restricted text-only runtime request and no-cache', async () => {
+  let captured
+  const runtime = { run: async request => { captured = request; return { images: [{ b64: png, mime: 'image/png', width: 1, height: 1 }] } }, queue: { setConcurrency() {} } }
+  const routes = fixture({ runtime })
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), { body: { name: '生成', scope: 'generate', ttlHours: 1, maxUses: 1 }, ...owner })
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '创作设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const generated = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: '  sunset over mountains  ', size: '16:9', quality: '2k', n: 2, channelId: 'evil', image: 'data:image/png;base64,AAAA' },
+    headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(generated.status, 200)
+  assert.equal(generated.body.ok, true)
+  assert.equal(generated.body.images.length, 1)
+  assert.equal(captured.mode, 'text')
+  assert.equal(captured.model, 'test-model')
+  assert.equal(captured.prompt, 'sunset over mountains')
+  assert.equal(captured.size, '16:9')
+  assert.equal(captured.quality, '2k')
+  assert.equal(captured.n, 2)
+  assert.equal(captured.noCache, true)
+  // Guests cannot choose a channel; the host resolves the default one.
+  assert.equal(captured.channelId, 'ch')
+  assert.equal(captured.image, undefined)
+})
+
+test('remote portal and guest routes fail closed when profile remote access is read-only', async () => {
+  const routes = fixture({ mode: 'read-only' })
+  const portal = await invoke(routeOf(routes, REMOTE_INVITE_API.portal), { method: 'GET', host: 'images.example', remoteAddress: '203.0.113.9' })
+  assert.equal(portal.status, 403)
+  const redeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), { body: { code: 'AAAA-BBBB-CCCC-DDDD' }, host: 'images.example', remoteAddress: '203.0.113.9' })
+  assert.equal(redeem.status, 403)
+  const owner = await invoke(routeOf(routes, REMOTE_INVITE_API.overview), { method: 'GET', host: 'localhost', remoteAddress: '127.0.0.1' })
+  assert.equal(owner.status, 200)
+  assert.equal(owner.body.trustedHost, false)
+})
+
+test('guest routes reject cross-site metadata', async () => {
+  const routes = fixture()
+  const result = await invoke(routeOf(routes, REMOTE_INVITE_API.session), {
+    method: 'GET', headers: { 'sec-fetch-site': 'cross-site' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(result.status, 403)
+})

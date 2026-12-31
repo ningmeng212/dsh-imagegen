@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.59.0'
+export const PLUGIN_VERSION = '1.60.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -21,6 +21,103 @@ export const SUBSCRIPTION_API = {
   status: '/api/dsh-imagegen/subscription/status',
   login: '/api/dsh-imagegen/subscription/login',
 } as const
+
+/**
+ * Remote guest access: owner management routes plus the anonymous invite
+ * portal. Redeeming a code issues an HttpOnly device cookie; guest routes
+ * enforce that cookie and the profile-level trusted-host opt-in themselves.
+ */
+export const REMOTE_INVITE_API = {
+  overview: '/api/dsh-imagegen/remote-invites',
+  create: '/api/dsh-imagegen/remote-invites/create',
+  revoke: '/api/dsh-imagegen/remote-invites/revoke',
+  portal: '/api/dsh-imagegen/invite',
+  redeem: '/api/dsh-imagegen/invite/redeem',
+  session: '/api/dsh-imagegen/invite/session',
+  generate: '/api/dsh-imagegen/invite/generate',
+  image: '/api/dsh-imagegen/invite/image',
+  signout: '/api/dsh-imagegen/invite/signout',
+} as const
+
+/** What an invited guest may do. `generate` includes viewing/downloading. */
+export type RemoteInviteScope = 'read-only' | 'generate'
+
+export interface RemoteInviteRecord {
+  id: string
+  name: string
+  scope: RemoteInviteScope
+  createdAt: number
+  expiresAt: number
+  maxUses: number
+  uses: number
+  revokedAt?: number
+}
+
+export interface RemoteDeviceRecord {
+  id: string
+  inviteId: string
+  name: string
+  scope: RemoteInviteScope
+  createdAt: number
+  expiresAt: number
+  lastSeenAt?: number
+  revokedAt?: number
+}
+
+export interface RemoteInviteOverview {
+  invites: RemoteInviteRecord[]
+  devices: RemoteDeviceRecord[]
+  /** True only when the profile opts into authenticated trusted-host mode. */
+  trustedHost: boolean
+}
+
+export interface RemoteInviteCreateInput {
+  name?: string
+  scope?: RemoteInviteScope
+  ttlHours?: number
+  maxUses?: number
+}
+
+export interface RemoteInviteCreateResult {
+  invite: RemoteInviteRecord
+  code: string
+  overview: RemoteInviteOverview
+}
+
+export interface RemoteInviteRevokeInput {
+  inviteId?: string
+  deviceId?: string
+}
+
+export interface InvitePortalGalleryImage {
+  index: number
+  url: string
+  mime: string
+  width?: number
+  height?: number
+}
+
+export interface InvitePortalGalleryEntry {
+  id: string
+  createdAt: number
+  title: string
+  model: string
+  size: string
+  images: InvitePortalGalleryImage[]
+}
+
+export interface InvitePortalSession {
+  ok: true
+  device: {
+    name: string
+    scope: RemoteInviteScope
+    expiresAt: number
+  }
+  gallery: InvitePortalGalleryEntry[]
+  models: string[]
+  sizes: string[]
+  qualities: string[]
+}
 
 /** Official/subscription-backed image providers. */
 export const SUBSCRIPTION_PROVIDERS = ['chatgpt-sub', 'grok-sub', 'google-sub', 'openrouter-sub'] as const
