@@ -86,6 +86,8 @@ test('owner creates invite; remote guest redeems it, sees gallery, and cannot re
   assert.ok(portal.text.includes('DSH 生图'))
   assert.ok(portal.text.includes('下载全部（ZIP）'))
   assert.ok(portal.text.includes('邀请管理'))
+  assert.ok(portal.text.includes('每日生成上限'))
+  assert.ok(portal.text.includes('允许的模型'))
   assert.ok(portal.headers['content-security-policy'].includes("default-src 'none'"))
 
   const redeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
@@ -266,4 +268,64 @@ test('manage scope manages invites/devices, downloads a gallery ZIP, and records
   })
   assert.equal(denied.status, 403)
   assert.equal(denied.body.code, 'invite-no-manage')
+})
+
+test('guest daily quota and model allow-list limit session options and generation', async () => {
+  let attempts = 0
+  const runtime = {
+    run: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('upstream down')
+      return { images: [{ b64: png, mime: 'image/png', width: 1, height: 1 }] }
+    },
+    queue: { setConcurrency() {} },
+  }
+  const routes = fixture({ runtime })
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '配额设备', scope: 'generate', ttlHours: 2, maxUses: 1, dailyQuota: 1, models: ['test-model'] }, ...owner,
+  })
+  assert.equal(created.body.invite.dailyQuota, 1)
+  assert.deepEqual(created.body.invite.models, ['test-model'])
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '配额终端' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const guest = { headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' }
+
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.equal(session.status, 200)
+  assert.equal(session.body.device.dailyQuota, 1)
+  assert.equal(session.body.device.remainingToday, 1)
+  assert.deepEqual(session.body.device.models, ['test-model'])
+  assert.deepEqual(session.body.models, ['test-model'])
+
+  const generate = () => invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'a lighthouse', size: '1:1', quality: 'auto', n: 1 }, ...guest,
+  })
+  const failed = await generate()
+  assert.equal(failed.status, 500)
+  const retried = await generate()
+  assert.equal(retried.status, 200)
+  assert.equal(retried.body.ok, true)
+  const blocked = await generate()
+  assert.equal(blocked.status, 429)
+  assert.equal(blocked.body.code, 'quota-exceeded')
+  assert.equal(attempts, 2)
+
+  const restricted = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '受限模型', scope: 'generate', ttlHours: 2, maxUses: 1, models: ['other-model'] }, ...owner,
+  })
+  const restrictedRedeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: restricted.body.code, name: '受限终端' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const restrictedCookie = String(restrictedRedeem.headers['set-cookie']).split(';')[0]
+  const restrictedGuest = { headers: { cookie: restrictedCookie }, host: 'images.example', remoteAddress: '203.0.113.9' }
+  const restrictedSession = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...restrictedGuest })
+  assert.deepEqual(restrictedSession.body.models, [])
+  const denied = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'blocked', size: '1:1', quality: 'auto', n: 1 }, ...restrictedGuest,
+  })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.body.code, 'model-not-allowed')
 })

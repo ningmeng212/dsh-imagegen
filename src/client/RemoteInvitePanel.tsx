@@ -20,6 +20,8 @@ interface CreatedInvite {
   name: string
   scope: RemoteInviteScope
   expiresAt: number
+  dailyQuota?: number
+  models?: string[]
 }
 
 function inviteStatus(invite: RemoteInviteRecord, now = Date.now()): 'active' | 'used' | 'expired' | 'revoked' {
@@ -59,6 +61,8 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
   const [scope, setScope] = useState<RemoteInviteScope>('read-only')
   const [ttlHours, setTtlHours] = useState('24')
   const [maxUses, setMaxUses] = useState('1')
+  const [dailyQuota, setDailyQuota] = useState('0')
+  const [models, setModels] = useState('')
   const [created, setCreated] = useState<CreatedInvite | null>(null)
   const [copied, setCopied] = useState<'code' | 'link' | null>(null)
 
@@ -96,6 +100,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
   const create = async (): Promise<void> => {
     const ttl = Number(ttlHours)
     const uses = Number(maxUses)
+    const quota = Number(dailyQuota)
     if (!Number.isInteger(ttl) || ttl < 1 || ttl > 720) {
       setError(t('remoteInvites.ttlInvalid'))
       return
@@ -104,6 +109,11 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
       setError(t('remoteInvites.usesInvalid'))
       return
     }
+    if (!Number.isInteger(quota) || quota < 0 || quota > 1000) {
+      setError(t('remoteInvites.dailyQuotaInvalid'))
+      return
+    }
+    const modelList = [...new Set(models.split(/[,\n，]+/).map(item => item.trim()).filter(item => item !== ''))].slice(0, 50)
     setBusy(true)
     setError(null)
     try {
@@ -112,9 +122,18 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
         scope,
         ttlHours: ttl,
         maxUses: uses,
+        dailyQuota: quota,
+        ...modelList.length > 0 ? { models: modelList } : {},
       })
       setOverview(result.overview)
-      setCreated({ code: result.code, name: result.invite.name, scope: result.invite.scope, expiresAt: result.invite.expiresAt })
+      setCreated({
+        code: result.code,
+        name: result.invite.name,
+        scope: result.invite.scope,
+        expiresAt: result.invite.expiresAt,
+        ...result.invite.dailyQuota === undefined ? {} : { dailyQuota: result.invite.dailyQuota },
+        ...result.invite.models === undefined ? {} : { models: result.invite.models },
+      })
       setName('')
     } catch (cause) {
       setError(errorMessage(cause))
@@ -142,6 +161,15 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
   const scopeLabel = (value: RemoteInviteScope): string => value === 'manage'
     ? t('remoteInvites.scopeManage')
     : value === 'generate' ? t('remoteInvites.scopeGenerate') : t('remoteInvites.scopeReadOnly')
+  const quotaLabel = (value: number | undefined): string =>
+    value !== undefined && value > 0
+      ? t('remoteInvites.quotaValue', { quota: value })
+      : t('remoteInvites.quotaUnlimited')
+  const modelsLabel = (value: string[] | undefined): string =>
+    value !== undefined && value.length > 0
+      ? t('remoteInvites.modelsValue', { models: value.join(', ') })
+      : t('remoteInvites.allModels')
+  const today = new Date().toISOString().slice(0, 10)
 
   return (
     <section className={css.panel} data-remote-invites="">
@@ -169,6 +197,9 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
             </button>
           </div>
           <p className={css.notice}>{t('remoteInvites.createdHint', { time: formatTime(created.expiresAt), uses: scopeLabel(created.scope) })}</p>
+          <p className={css.notice}>
+            {quotaLabel(created.dailyQuota)}{' · '}{modelsLabel(created.models)}
+          </p>
           <div className={css.createdRow}>
             <code className={css.link}>{portalUrl()}</code>
             <button type="button" className={css.secondary} onClick={() => { void copy(portalUrl(), 'link') }}>
@@ -203,6 +234,15 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
           <span>{t('remoteInvites.maxUses')}</span>
           <input type="number" min={1} max={20} value={maxUses} onChange={event => { setMaxUses(event.target.value) }} />
         </label>
+        <label className={css.field}>
+          <span>{t('remoteInvites.dailyQuota')}</span>
+          <input type="number" min={0} max={1000} value={dailyQuota} onChange={event => { setDailyQuota(event.target.value) }} />
+          <small>{t('remoteInvites.dailyQuotaHint')}</small>
+        </label>
+        <label className={css.field}>
+          <span>{t('remoteInvites.models')}</span>
+          <input value={models} placeholder={t('remoteInvites.modelsPlaceholder')} onChange={event => { setModels(event.target.value) }} />
+        </label>
         <button type="button" className={css.primary} disabled={!trusted || loading || busy} onClick={() => { void create() }}>
           {busy ? t('remoteInvites.creating') : t('remoteInvites.create')}
         </button>
@@ -226,6 +266,8 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                     <p className={css.itemMeta}>
                       {scopeLabel(invite.scope)}
                       {' · '}{t('remoteInvites.usesValue', { uses: invite.uses, max: invite.maxUses })}
+                      {' · '}{quotaLabel(invite.dailyQuota)}
+                      {' · '}{modelsLabel(invite.models)}
                       {' · '}{t('remoteInvites.expiresAt', { time: formatTime(invite.expiresAt) })}
                     </p>
                     {invite.revokedAt === undefined ? (
@@ -243,7 +285,10 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
           <h4 className={css.sectionTitle}>{t('remoteInvites.devices')}</h4>
           {devices.length === 0 ? <p className={css.empty}>{t('remoteInvites.emptyDevices')}</p> : (
             <ul className={css.list}>
-              {devices.map((device: RemoteDeviceRecord) => (
+              {devices.map((device: RemoteDeviceRecord) => {
+                const usedToday = device.usageDay === today ? device.usageCount ?? 0 : 0
+                const limit = device.dailyQuota ?? 0
+                return (
                 <li key={device.id} className={css.item}>
                   <div className={css.itemMain}>
                     <span className={css.itemName}>{device.name}</span>
@@ -251,6 +296,10 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                   </div>
                   <p className={css.itemMeta}>
                     {scopeLabel(device.scope)}
+                    {' · '}{quotaLabel(device.dailyQuota)}
+                    {' · '}{t('remoteInvites.usedToday', { used: usedToday })}
+                    {limit > 0 ? ` · ${t('remoteInvites.remainingToday', { remaining: Math.max(0, limit - usedToday) })}` : ''}
+                    {' · '}{modelsLabel(device.models)}
                     {' · '}{t('remoteInvites.lastSeen', { time: device.lastSeenAt === undefined ? t('remoteInvites.never') : formatTime(device.lastSeenAt) })}
                   </p>
                   {device.revokedAt === undefined ? (
@@ -259,7 +308,8 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                     </button>
                   ) : null}
                 </li>
-              ))}
+                )
+              })}
             </ul>
           )}
         </div>

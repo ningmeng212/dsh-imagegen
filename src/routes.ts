@@ -58,7 +58,10 @@ import {
   RemoteInviteError,
   createRemoteInvite,
   listRemoteInvites,
+  refundRemoteDeviceQuota,
+  remoteDeviceDailyUsage,
   redeemRemoteInvite,
+  reserveRemoteDeviceQuota,
   revokeRemoteDevice,
   revokeRemoteInvite,
   verifyRemoteDevice,
@@ -891,6 +894,20 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       return [...new Set(channelViewOf().channels.flatMap(channel => channel.models.map(model => model.alias)))].filter(model => model !== '')
     } catch {
       return []
+    }
+  }
+  const remoteInviteCreateInput = (body: Record<string, unknown> | undefined): RemoteInviteCreateInput => {
+    const rawModels = body?.models
+    const models = Array.isArray(rawModels)
+      ? rawModels.filter((item): item is string => typeof item === 'string')
+      : typeof rawModels === 'string' ? rawModels.split(/[,\n，]+/) : undefined
+    return {
+      ...typeof body?.name === 'string' ? { name: body.name } : {},
+      ...body?.scope === 'read-only' || body?.scope === 'generate' || body?.scope === 'manage' ? { scope: body.scope } : {},
+      ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
+      ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
+      ...typeof body?.dailyQuota === 'number' ? { dailyQuota: body.dailyQuota } : {},
+      ...models === undefined ? {} : { models },
     }
   }
   const portalGallery = async (): Promise<{ entries: InvitePortalGalleryEntry[]; files: Set<string> }> => {
@@ -3098,12 +3115,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       handler: async (req, res) => {
         if (!guard(req, res, 'POST')) return
         const body = await readJsonBody(req)
-        const input: RemoteInviteCreateInput = {
-          ...typeof body?.name === 'string' ? { name: body.name } : {},
-          ...body?.scope === 'read-only' || body?.scope === 'generate' || body?.scope === 'manage' ? { scope: body.scope } : {},
-          ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
-          ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
-        }
+        const input = remoteInviteCreateInput(body)
         try {
           const created = await createRemoteInvite(input)
           writeJson(res, 200, { ok: true, invite: created.invite, code: created.code, overview: { ...await inviteOverview(), invites: created.invites } })
@@ -3195,11 +3207,22 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         const guest = await requireGuest(req, res)
         if (guest === undefined) return
         const portal = await portalGallery()
+        const usage = remoteDeviceDailyUsage(guest.device)
+        const allowedModels = guest.device.models !== undefined && guest.device.models.length > 0
+          ? portalModels().filter(model => guest.device.models!.includes(model))
+          : portalModels()
         writeJson(res, 200, {
           ok: true,
-          device: { name: guest.device.name, scope: guest.device.scope, expiresAt: guest.device.expiresAt },
+          device: {
+            name: guest.device.name,
+            scope: guest.device.scope,
+            expiresAt: guest.device.expiresAt,
+            ...guest.device.dailyQuota === undefined ? {} : { dailyQuota: guest.device.dailyQuota },
+            ...guest.device.models === undefined ? {} : { models: guest.device.models },
+            ...usage.remaining === undefined ? {} : { remainingToday: usage.remaining },
+          },
           gallery: portal.entries,
-          models: portalModels(),
+          models: allowedModels,
           sizes: [...allowedPortalSizes],
           qualities: [...allowedPortalQualities],
         })
@@ -3235,6 +3258,10 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeInviteError(res, 400, 'model-invalid', '所选模型不可用')
           return
         }
+        if (guest.device.models !== undefined && guest.device.models.length > 0 && !guest.device.models.includes(model)) {
+          writeInviteError(res, 403, 'model-not-allowed', '当前邀请不允许使用该模型')
+          return
+        }
         if (!(allowedPortalSizes as readonly string[]).includes(size) || !(allowedPortalQualities as readonly string[]).includes(quality) || !Number.isInteger(n) || n < 1 || n > 4) {
           writeInviteError(res, 400, 'params-invalid', '画幅、清晰度或数量参数无效')
           return
@@ -3257,6 +3284,11 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeInviteError(res, 400, resolved.code, resolved.message)
           return
         }
+        const quota = await reserveRemoteDeviceQuota(guest.device.id)
+        if (!quota.allowed) {
+          writeInviteError(res, 429, 'quota-exceeded', `今日生成额度已用完（${quota.limit} 次），请明天再试`)
+          return
+        }
         try {
           const result = await runtime.run(resolved.request)
           writeJson(res, 200, {
@@ -3270,6 +3302,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             ...result.partialError === undefined ? {} : { partialError: result.partialError },
           })
         } catch (error) {
+          await refundRemoteDeviceQuota(guest.device.id).catch(() => undefined)
           writeInviteError(res, 500, 'generate-failed', messageOf(error))
         }
       },
@@ -3346,12 +3379,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         const body = await readJsonBody(req)
-        const input: RemoteInviteCreateInput = {
-          ...typeof body?.name === 'string' ? { name: body.name } : {},
-          ...body?.scope === 'read-only' || body?.scope === 'generate' || body?.scope === 'manage' ? { scope: body.scope } : {},
-          ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
-          ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
-        }
+        const input = remoteInviteCreateInput(body)
         try {
           const created = await createRemoteInvite(input)
           writeJson(res, 200, { ok: true, invite: created.invite, code: created.code, overview: { ...await inviteOverview(), invites: created.invites } })
