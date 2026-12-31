@@ -1,0 +1,365 @@
+/**
+ * Host-persisted remote guest invitations and device credentials.
+ *
+ * Invite codes and device tokens are high-entropy bearer values. Only their
+ * SHA-256 digests are stored; the raw code/token is returned once to the
+ * caller. A guest is always bounded by the profile-level trusted-host opt-in
+ * in routes.ts, so this store only models invite/device lifecycle.
+ */
+
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { imageDataRoot } from './image-storage-path.ts'
+import type {
+  RemoteDeviceRecord,
+  RemoteInviteCreateInput,
+  RemoteInviteOverview,
+  RemoteInviteRecord,
+  RemoteInviteScope,
+} from './protocol.ts'
+
+export const REMOTE_INVITE_COOKIE = 'dsh_imagegen_invite'
+export const REMOTE_INVITE_LIMIT = 100
+export const REMOTE_DEVICE_LIMIT = 200
+export const REMOTE_INVITE_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
+export const REMOTE_INVITE_MAX_USES = { min: 1, max: 20, default: 1 } as const
+
+interface StoredInvite extends RemoteInviteRecord {
+  codeHash: string
+}
+
+interface StoredDevice extends RemoteDeviceRecord {
+  tokenHash: string
+}
+
+interface StoreFile {
+  version: 1
+  invites: StoredInvite[]
+  devices: StoredDevice[]
+}
+
+interface RedeemedInvite {
+  device: RemoteDeviceRecord
+  token: string
+  invite: RemoteInviteRecord
+}
+
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const CODE_CHARS = 16
+
+export class RemoteInviteError extends Error {
+  readonly code: string
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'RemoteInviteError'
+    this.code = code
+  }
+}
+
+function storeFile(root: string): string { return path.join(root, 'remote-invites.json') }
+
+let pendingMutation: Promise<unknown> = Promise.resolve()
+function mutate<T>(operation: () => Promise<T>): Promise<T> {
+  const next = pendingMutation.then(operation, operation)
+  pendingMutation = next.then(() => undefined, () => undefined)
+  return next
+}
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+function hashEquals(storedHash: string, value: string): boolean {
+  const actual = Buffer.from(sha256(value), 'hex')
+  const expected = Buffer.from(storedHash, 'hex')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+/** Encode random bytes as Crockford-style uppercase base32 (unambiguous). */
+function base32(bytes: Buffer): string {
+  let bits = 0
+  let value = 0
+  let output = ''
+  for (const byte of bytes) {
+    value = (value << 8) | byte
+    bits += 8
+    while (bits >= 5) {
+      output += INVITE_ALPHABET[(value >>> (bits - 5)) & 31]
+      bits -= 5
+    }
+  }
+  if (bits > 0) output += INVITE_ALPHABET[(value << (5 - bits)) & 31]
+  return output
+}
+
+/** Generate a human-friendly code like ABCD-EFGH-IJKL-MNOP. */
+export function createInviteCode(): string {
+  const raw = base32(randomBytes(10)).slice(0, CODE_CHARS)
+  return raw.match(/.{1,4}/g)!.join('-')
+}
+
+/** Normalize user input (dashes/spaces/case) for hashing and lookup. */
+export function normalizeInviteCode(value: string): string {
+  return value.replace(/[\s-]/g, '').toUpperCase()
+}
+
+function emptyStore(): StoreFile {
+  return { version: 1, invites: [], devices: [] }
+}
+
+function isScope(value: unknown): value is RemoteInviteScope {
+  return value === 'read-only' || value === 'generate'
+}
+
+function readStoredInvite(value: unknown): StoredInvite | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string' || typeof record.name !== 'string'
+    || !isScope(record.scope) || typeof record.createdAt !== 'number'
+    || typeof record.expiresAt !== 'number' || typeof record.maxUses !== 'number'
+    || typeof record.uses !== 'number' || typeof record.codeHash !== 'string') return undefined
+  return {
+    id: record.id,
+    name: record.name,
+    scope: record.scope,
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
+    maxUses: record.maxUses,
+    uses: record.uses,
+    codeHash: record.codeHash,
+    ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
+  }
+}
+
+function readStoredDevice(value: unknown): StoredDevice | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string' || typeof record.inviteId !== 'string'
+    || typeof record.name !== 'string' || !isScope(record.scope)
+    || typeof record.createdAt !== 'number' || typeof record.expiresAt !== 'number'
+    || typeof record.tokenHash !== 'string') return undefined
+  return {
+    id: record.id,
+    inviteId: record.inviteId,
+    name: record.name,
+    scope: record.scope,
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
+    tokenHash: record.tokenHash,
+    ...typeof record.lastSeenAt === 'number' ? { lastSeenAt: record.lastSeenAt } : {},
+    ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
+  }
+}
+
+async function readStore(root: string): Promise<StoreFile> {
+  try {
+    const raw: unknown = JSON.parse(await fs.readFile(storeFile(root), 'utf8'))
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return emptyStore()
+    const record = raw as Record<string, unknown>
+    return {
+      version: 1,
+      invites: Array.isArray(record.invites)
+        ? record.invites.map(readStoredInvite).filter((item): item is StoredInvite => item !== undefined)
+        : [],
+      devices: Array.isArray(record.devices)
+        ? record.devices.map(readStoredDevice).filter((item): item is StoredDevice => item !== undefined)
+        : [],
+    }
+  } catch {
+    return emptyStore()
+  }
+}
+
+async function writeStore(root: string, store: StoreFile): Promise<void> {
+  await fs.mkdir(root, { recursive: true })
+  const target = storeFile(root)
+  const temp = `${target}.${randomUUID()}.tmp`
+  await fs.writeFile(temp, JSON.stringify(store, null, 2), 'utf8')
+  await fs.rename(temp, target)
+}
+
+function inviteView(record: StoredInvite): RemoteInviteRecord {
+  const { codeHash: _codeHash, ...view } = record
+  return view
+}
+
+function deviceView(record: StoredDevice): RemoteDeviceRecord {
+  const { tokenHash: _tokenHash, ...view } = record
+  return view
+}
+
+function inviteActive(record: StoredInvite, now: number): boolean {
+  return record.revokedAt === undefined && record.expiresAt > now && record.uses < record.maxUses
+}
+
+function deviceActive(record: StoredDevice, now: number): boolean {
+  return record.revokedAt === undefined && record.expiresAt > now
+}
+
+/** Safe public view of every invite and device (never exposes digests). */
+export async function listRemoteInvites(root = imageDataRoot()): Promise<RemoteInviteOverview> {
+  const store = await readStore(root)
+  return {
+    trustedHost: false,
+    invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
+    devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+  }
+}
+
+function clampInteger(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : fallback
+  return Math.min(max, Math.max(min, parsed))
+}
+
+/** Create a new invite. The raw code is returned exactly once. */
+export async function createRemoteInvite(
+  input: RemoteInviteCreateInput = {},
+  root = imageDataRoot(),
+  now = Date.now(),
+): Promise<{ invite: RemoteInviteRecord; code: string; invites: RemoteInviteRecord[] }> {
+  const name = (typeof input.name === 'string' ? input.name.trim() : '').slice(0, 40) || '远程访客'
+  const scope: RemoteInviteScope = isScope(input.scope) ? input.scope : 'read-only'
+  const ttlHours = clampInteger(input.ttlHours, REMOTE_INVITE_TTL_HOURS.default, REMOTE_INVITE_TTL_HOURS.min, REMOTE_INVITE_TTL_HOURS.max)
+  const maxUses = clampInteger(input.maxUses, REMOTE_INVITE_MAX_USES.default, REMOTE_INVITE_MAX_USES.min, REMOTE_INVITE_MAX_USES.max)
+  const code = createInviteCode()
+  const invite: StoredInvite = {
+    id: randomUUID(),
+    name,
+    scope,
+    createdAt: now,
+    expiresAt: now + ttlHours * 60 * 60 * 1000,
+    maxUses,
+    uses: 0,
+    codeHash: sha256(normalizeInviteCode(code)),
+  }
+  return await mutate(async () => {
+    const store = await readStore(root)
+    store.invites = [invite, ...store.invites].slice(0, REMOTE_INVITE_LIMIT)
+    await writeStore(root, store)
+    return { invite: inviteView(invite), code, invites: store.invites.map(inviteView) }
+  })
+}
+
+/** Revoke one invite and every device created from it. */
+export async function revokeRemoteInvite(id: string, root = imageDataRoot(), now = Date.now()): Promise<RemoteInviteOverview> {
+  return await mutate(async () => {
+    const store = await readStore(root)
+    let changed = false
+    for (const invite of store.invites) {
+      if (invite.id !== id || invite.revokedAt !== undefined) continue
+      invite.revokedAt = now
+      changed = true
+    }
+    for (const device of store.devices) {
+      if (device.inviteId !== id || device.revokedAt !== undefined) continue
+      device.revokedAt = now
+      changed = true
+    }
+    if (changed) await writeStore(root, store)
+    return {
+      trustedHost: false,
+      invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
+      devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+    }
+  })
+}
+
+/** Revoke one device without touching its invite. */
+export async function revokeRemoteDevice(id: string, root = imageDataRoot(), now = Date.now()): Promise<RemoteInviteOverview> {
+  return await mutate(async () => {
+    const store = await readStore(root)
+    const device = store.devices.find(item => item.id === id)
+    if (device !== undefined && device.revokedAt === undefined) {
+      device.revokedAt = now
+      await writeStore(root, store)
+    }
+    return {
+      trustedHost: false,
+      invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
+      devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+    }
+  })
+}
+
+/** Exchange an invite code for a device token. */
+export async function redeemRemoteInvite(
+  code: string,
+  deviceName = '',
+  root = imageDataRoot(),
+  now = Date.now(),
+): Promise<RedeemedInvite> {
+  const normalized = normalizeInviteCode(code)
+  if (normalized.length !== CODE_CHARS) {
+    throw new RemoteInviteError('invite-invalid', '邀请码无效或已过期')
+  }
+  return await mutate(async () => {
+    const store = await readStore(root)
+    const invite = store.invites.find(item => hashEquals(item.codeHash, normalized))
+    if (invite === undefined || invite.revokedAt !== undefined || invite.expiresAt <= now) {
+      throw new RemoteInviteError('invite-invalid', '邀请码无效或已过期')
+    }
+    if (invite.uses >= invite.maxUses) {
+      throw new RemoteInviteError('invite-exhausted', '邀请码使用次数已用完')
+    }
+    const token = randomBytes(32).toString('hex')
+    const name = deviceName.trim().slice(0, 40) || '访客设备'
+    const device: StoredDevice = {
+      id: randomUUID(),
+      inviteId: invite.id,
+      name,
+      scope: invite.scope,
+      createdAt: now,
+      expiresAt: invite.expiresAt,
+      tokenHash: sha256(token),
+    }
+    invite.uses += 1
+    store.devices = [device, ...store.devices].slice(0, REMOTE_DEVICE_LIMIT)
+    await writeStore(root, store)
+    return { device: deviceView(device), token, invite: inviteView(invite) }
+  })
+}
+
+/** Verify a `deviceId.token` cookie; returns the active device or undefined. */
+export async function verifyRemoteDevice(
+  cookieValue: string | undefined,
+  root = imageDataRoot(),
+  now = Date.now(),
+): Promise<{ device: RemoteDeviceRecord; invite: RemoteInviteRecord } | undefined> {
+  if (cookieValue === undefined || cookieValue === '') return undefined
+  const separator = cookieValue.indexOf('.')
+  if (separator <= 0) return undefined
+  const deviceId = cookieValue.slice(0, separator)
+  const token = cookieValue.slice(separator + 1)
+  if (deviceId === '' || token === '') return undefined
+  const store = await readStore(root)
+  const device = store.devices.find(item => item.id === deviceId)
+  if (device === undefined || !deviceActive(device, now) || !hashEquals(device.tokenHash, token)) return undefined
+  const invite = store.invites.find(item => item.id === device.inviteId)
+  if (invite === undefined || invite.revokedAt !== undefined || invite.expiresAt <= now) return undefined
+  if (device.lastSeenAt === undefined || now - device.lastSeenAt > 60_000) {
+    await mutate(async () => {
+      const current = await readStore(root)
+      const target = current.devices.find(item => item.id === device.id)
+      if (target !== undefined) {
+        target.lastSeenAt = now
+        await writeStore(root, current)
+      }
+    }).catch(() => undefined)
+  }
+  return { device: deviceView(device), invite: inviteView(invite) }
+}
+
+export function inviteIsActive(invite: RemoteInviteRecord, now = Date.now()): boolean {
+  return invite.revokedAt === undefined && invite.expiresAt > now && invite.uses < invite.maxUses
+}
+
+export function deviceIsActive(device: RemoteDeviceRecord, now = Date.now()): boolean {
+  return device.revokedAt === undefined && device.expiresAt > now
+}
+
+/** Test/utility: digest helper for deterministic assertions. */
+export function digestSecret(value: string): string {
+  return sha256(value)
+}

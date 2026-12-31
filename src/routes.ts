@@ -51,8 +51,20 @@ import type { ImageRecipeInput } from './protocol.ts'
 import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, UPDATES_DISABLED_MESSAGE, UPDATES_ENABLED, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
+import { invitePortalHtml } from './invite-portal.ts'
+import {
+  REMOTE_INVITE_COOKIE,
+  RemoteInviteError,
+  createRemoteInvite,
+  listRemoteInvites,
+  redeemRemoteInvite,
+  revokeRemoteDevice,
+  revokeRemoteInvite,
+  verifyRemoteDevice,
+} from './remote-invites.ts'
+import type { InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteOverview } from './protocol.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -809,6 +821,122 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       return false
     }
     return true
+  }
+
+  // ------------------------------------------------- remote guest invites
+  // Guest routes stay off the host owner's session: an invited LAN device has
+  // no DSH login, so only these invite routes are registered as anonymous and
+  // enforce the device cookie + profile trusted-host opt-in themselves.
+  const inviteOverview = async (): Promise<RemoteInviteOverview> => ({
+    ...await listRemoteInvites(),
+    trustedHost: remoteAccess() === 'trusted-host',
+  })
+  const cookieFrom = (req: IncomingMessage, name: string): string | undefined => {
+    const raw = req.headers.cookie
+    if (typeof raw !== 'string' || raw === '') return undefined
+    for (const part of raw.split(';')) {
+      const separator = part.indexOf('=')
+      if (separator < 0) continue
+      if (part.slice(0, separator).trim() !== name) continue
+      try { return decodeURIComponent(part.slice(separator + 1).trim()) } catch { return undefined }
+    }
+    return undefined
+  }
+  const requestIsHttps = (req: IncomingMessage): boolean => {
+    const forwarded = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase()
+    return forwarded === 'https' || (req.socket as { encrypted?: boolean }).encrypted === true
+  }
+  const inviteCookieHeader = (req: IncomingMessage, value: string, maxAgeSeconds: number): string =>
+    `${REMOTE_INVITE_COOKIE}=${encodeURIComponent(value)}; Path=${REMOTE_INVITE_API.portal}; HttpOnly; SameSite=Strict; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}${requestIsHttps(req) ? '; Secure' : ''}`
+  const clearInviteCookie = (req: IncomingMessage): string =>
+    `${REMOTE_INVITE_COOKIE}=; Path=${REMOTE_INVITE_API.portal}; HttpOnly; SameSite=Strict; Max-Age=0${requestIsHttps(req) ? '; Secure' : ''}`
+  /** Remote guests need the profile-level trusted-host opt-in; loopback is
+   *  always allowed so the owner can preview the portal on the phone. */
+  const inviteAccessAllowed = (req: IncomingMessage): boolean => {
+    const site = req.headers['sec-fetch-site']
+    if ((Array.isArray(site) ? site : [site]).some(value => value?.trim().toLowerCase() === 'cross-site')) return false
+    const host = req.headers.host
+    const origin = req.headers.origin
+    if (typeof host === 'string' && typeof origin === 'string') {
+      try {
+        if (new URL(origin).host !== new URL(`http://${host}`).host) return false
+      } catch {
+        return false
+      }
+    }
+    return isLoopbackRequest(req) || remoteAccess() === 'trusted-host'
+  }
+  const writeInviteError = (res: ServerResponse, status: number, code: string, message: string): void => {
+    writeJson(res, status, { ok: false, code, message })
+  }
+  const guestOf = async (req: IncomingMessage): Promise<Awaited<ReturnType<typeof verifyRemoteDevice>>> =>
+    await verifyRemoteDevice(cookieFrom(req, REMOTE_INVITE_COOKIE))
+  const requireGuest = async (req: IncomingMessage, res: ServerResponse): Promise<Awaited<ReturnType<typeof verifyRemoteDevice>>> => {
+    if (!inviteAccessAllowed(req)) {
+      writeInviteError(res, 403, 'remote-access-disabled', '远程访问未开启：请在 profile 中把 remoteAccess 设为 trusted-host 并重启 DSH')
+      return undefined
+    }
+    const guest = await guestOf(req)
+    if (guest === undefined) {
+      writeInviteError(res, 401, 'invite-unauthorized', '请先输入有效邀请码')
+      return undefined
+    }
+    return guest
+  }
+  const allowedPortalSizes = ['auto', '1:1', '3:4', '4:3', '9:16', '2:3', '3:2', '16:9', '21:9'] as const
+  const allowedPortalQualities = ['auto', '1k', '2k', '4k'] as const
+  const portalModels = (): string[] => {
+    try {
+      return [...new Set(channelViewOf().channels.flatMap(channel => channel.models.map(model => model.alias)))].filter(model => model !== '')
+    } catch {
+      return []
+    }
+  }
+  const portalGallery = async (): Promise<{ entries: InvitePortalGalleryEntry[]; files: Set<string> }> => {
+    const files = new Set<string>()
+    try {
+      const entries = await gallery.list()
+      const projected: InvitePortalGalleryEntry[] = []
+      for (const entry of entries) {
+        const images = entry.images.flatMap((image, index) => {
+          const file = imageFileFrom(image.url, GALLERY_API.image)
+          if (file === undefined) return []
+          files.add(file)
+          return [{
+            index,
+            url: `${REMOTE_INVITE_API.image}/${encodeURIComponent(file)}`,
+            mime: image.mime,
+            ...image.width === undefined ? {} : { width: image.width },
+            ...image.height === undefined ? {} : { height: image.height },
+          }]
+        })
+        if (images.length > 0) {
+          projected.push({
+            id: entry.id,
+            createdAt: entry.createdAt,
+            title: (entry.title?.trim() || entry.prompt.slice(0, 80) || '未命名图片'),
+            model: entry.model,
+            size: entry.size,
+            images,
+          })
+        }
+      }
+      return { entries: projected, files }
+    } catch {
+      return { entries: [], files }
+    }
+  }
+  /** In-memory per-device generation rate limit (requests in the last minute). */
+  const guestGenerations = new Map<string, number[]>()
+  const guestRateLimited = (deviceId: string, now = Date.now()): boolean => {
+    const recent = (guestGenerations.get(deviceId) ?? []).filter(stamp => now - stamp < 60_000)
+    if (recent.length >= 6) {
+      guestGenerations.set(deviceId, recent)
+      return true
+    }
+    recent.push(now)
+    guestGenerations.set(deviceId, recent)
+    return false
   }
   /** Upload and serve small cached JPEG thumbnails for one image store. */
   const thumbnailRoutes = (
@@ -2952,6 +3080,241 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'storage-test-failed', message: messageOf(error) })
         }
+      },
+    },
+    // ------------------------------------------ remote guest management
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.overview,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        writeJson(res, 200, { ok: true, ...await inviteOverview() })
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.create,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const input: RemoteInviteCreateInput = {
+          ...typeof body?.name === 'string' ? { name: body.name } : {},
+          ...body?.scope === 'read-only' || body?.scope === 'generate' ? { scope: body.scope } : {},
+          ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
+          ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
+        }
+        try {
+          const created = await createRemoteInvite(input)
+          writeJson(res, 200, { ok: true, invite: created.invite, code: created.code, overview: { ...await inviteOverview(), invites: created.invites } })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof RemoteInviteError ? error.code : 'remote-invite-create-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.revoke,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const inviteId = typeof body?.inviteId === 'string' ? body.inviteId.trim() : ''
+        const deviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : ''
+        if (inviteId === '' && deviceId === '') {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'inviteId or deviceId is required' })
+          return
+        }
+        try {
+          if (inviteId !== '') await revokeRemoteInvite(inviteId)
+          else await revokeRemoteDevice(deviceId)
+          writeJson(res, 200, { ok: true, overview: await inviteOverview() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'remote-invite-revoke-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ------------------------------------------------ guest invite portal
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.portal,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        if (!inviteAccessAllowed(req)) {
+          res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer' })
+          res.end('<!doctype html><meta charset="utf-8"><p>远程访问未开启：请在 profile 中把 remoteAccess 设为 trusted-host 并重启 DSH。</p>')
+          return
+        }
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        })
+        res.end(invitePortalHtml())
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.redeem,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        if (!inviteAccessAllowed(req)) {
+          writeInviteError(res, 403, 'remote-access-disabled', '远程访问未开启：请在 profile 中把 remoteAccess 设为 trusted-host 并重启 DSH')
+          return
+        }
+        const body = await readJsonBody(req, 256 * 1024)
+        const code = typeof body?.code === 'string' ? body.code : ''
+        const name = typeof body?.name === 'string' ? body.name : ''
+        try {
+          const redeemed = await redeemRemoteInvite(code, name)
+          res.setHeader('Set-Cookie', inviteCookieHeader(req, `${redeemed.device.id}.${redeemed.token}`, (redeemed.device.expiresAt - Date.now()) / 1000))
+          writeJson(res, 200, { ok: true, device: redeemed.device })
+        } catch (error) {
+          writeJson(res, 400, { ok: false, code: error instanceof RemoteInviteError ? error.code : 'invite-redeem-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.session,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        const portal = await portalGallery()
+        writeJson(res, 200, {
+          ok: true,
+          device: { name: guest.device.name, scope: guest.device.scope, expiresAt: guest.device.expiresAt },
+          gallery: portal.entries,
+          models: portalModels(),
+          sizes: [...allowedPortalSizes],
+          qualities: [...allowedPortalQualities],
+        })
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.generate,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        if (guest.device.scope !== 'generate') {
+          writeInviteError(res, 403, 'invite-read-only', '当前邀请只允许浏览，不能生成图片')
+          return
+        }
+        const body = await readJsonBody(req, 256 * 1024)
+        const model = typeof body?.model === 'string' ? body.model.trim() : ''
+        const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : ''
+        const size = typeof body?.size === 'string' ? body.size : ''
+        const quality = typeof body?.quality === 'string' ? body.quality : ''
+        const n = typeof body?.n === 'number' ? Math.floor(body.n) : 1
+        const available = portalModels()
+        if (prompt === '' || prompt.length > 4000) {
+          writeInviteError(res, 400, 'prompt-invalid', '提示词不能为空，且不超过 4000 字')
+          return
+        }
+        if (model === '' || !available.includes(model)) {
+          writeInviteError(res, 400, 'model-invalid', '所选模型不可用')
+          return
+        }
+        if (!(allowedPortalSizes as readonly string[]).includes(size) || !(allowedPortalQualities as readonly string[]).includes(quality) || !Number.isInteger(n) || n < 1 || n > 4) {
+          writeInviteError(res, 400, 'params-invalid', '画幅、清晰度或数量参数无效')
+          return
+        }
+        if (guestRateLimited(guest.device.id)) {
+          writeInviteError(res, 429, 'rate-limited', '生成过于频繁，请稍后再试')
+          return
+        }
+        const resolved = resolveChannelRequest({
+          mode: 'text',
+          model,
+          prompt,
+          size,
+          quality,
+          n,
+          detail: '',
+          noCache: true,
+        })
+        if (!resolved.ok) {
+          writeInviteError(res, 400, resolved.code, resolved.message)
+          return
+        }
+        try {
+          const result = await runtime.run(resolved.request)
+          writeJson(res, 200, {
+            ok: true,
+            images: result.images.map(image => ({
+              b64: image.b64,
+              mime: image.mime,
+              ...image.width === undefined ? {} : { width: image.width },
+              ...image.height === undefined ? {} : { height: image.height },
+            })),
+            ...result.partialError === undefined ? {} : { partialError: result.partialError },
+          })
+        } catch (error) {
+          writeInviteError(res, 500, 'generate-failed', messageOf(error))
+        }
+      },
+    },
+    {
+      kind: 'prefix',
+      path: REMOTE_INVITE_API.image,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        const file = imageFileFrom(req.url, REMOTE_INVITE_API.image)
+        const portal = await portalGallery()
+        if (file === undefined || !portal.files.has(file)) {
+          writeInviteError(res, 404, 'image-not-found', '图片不存在')
+          return
+        }
+        const found = await gallery.readImage(file).catch(() => undefined)
+        if (found === undefined) {
+          writeInviteError(res, 404, 'image-not-found', '图片不存在')
+          return
+        }
+        res.writeHead(200, {
+          'content-type': found.mime,
+          'content-length': found.data.length,
+          'cache-control': 'private, max-age=300',
+          'x-content-type-options': 'nosniff',
+        })
+        res.end(found.data)
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.signout,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        res.setHeader('Set-Cookie', clearInviteCookie(req))
+        writeJson(res, 200, { ok: true })
       },
     },
   ]

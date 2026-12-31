@@ -25,10 +25,15 @@ async function invoke(route, body = {}, headers = {}) {
   return { status, body: JSON.parse(content) }
 }
 
+/** Invite portal routes are deliberately anonymous; their auth is the device
+ *  cookie and they have their own route tests. Owner-route sweeps skip them. */
+const ownerRoutes = routes => routes.filter(route => !route.path.startsWith('/api/dsh-imagegen/invite'))
+
 test('every registered route rejects unauthenticated remote requests before reading bodies or doing work', async () => {
   const { routes } = fixture('trusted-host', { rejection: 401 })
-  assert.ok(routes.length > 50)
-  for (const route of routes) {
+  const owner = ownerRoutes(routes)
+  assert.ok(owner.length > 50)
+  for (const route of owner) {
     const result = await invoke(route)
     assert.equal(result.status, 401, route.path)
   }
@@ -36,12 +41,12 @@ test('every registered route rejects unauthenticated remote requests before read
 
 test('all routes reject a valid nonowner API peer', async () => {
   const { routes } = fixture('trusted-host', { peer: { id: 'api-peer' } })
-  for (const route of routes) assert.equal((await invoke(route)).status, 403, route.path)
+  for (const route of ownerRoutes(routes)) assert.equal((await invoke(route)).status, 403, route.path)
 })
 
 test('read-only only exposes redacted settings description, without granting mutations or generation', async () => {
   const { routes } = fixture('read-only')
-  for (const route of routes) {
+  for (const route of ownerRoutes(routes)) {
     const result = await invoke(route)
     if (route.path === '/api/dsh-imagegen/settings/describe') {
       assert.equal(result.status, 200)
@@ -67,7 +72,7 @@ test('trusted owner can read/write settings but cannot change host remoteAccess 
 
 test('cross-site request metadata rejects all routes even for a valid owner', async () => {
   const { routes } = fixture()
-  for (const route of routes) assert.equal((await invoke(route, {}, { origin: undefined, 'sec-fetch-site': 'cross-site' })).status, 403, route.path)
+  for (const route of ownerRoutes(routes)) assert.equal((await invoke(route, {}, { origin: undefined, 'sec-fetch-site': 'cross-site' })).status, 403, route.path)
 })
 
 test('host generation resolves the channel and forwards ten references or opt-in JSON as configured', async t => {
