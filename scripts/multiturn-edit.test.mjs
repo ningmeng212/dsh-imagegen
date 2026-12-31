@@ -3,9 +3,12 @@ import test from 'node:test'
 import {
   MULTITURN_INSTRUCTION_MAX,
   MULTITURN_MAX_ROUNDS,
+  appendMultiTurnBranch,
   appendMultiTurnRound,
   buildMultiTurnRequest,
   createMultiTurnRound,
+  multiTurnLeaves,
+  multiTurnPath,
   validateMultiTurnInstruction,
 } from '../src/client/multiturn-edit.ts'
 
@@ -74,4 +77,34 @@ test('rounds keep unique ids and only the latest 12 turns', () => {
   assert.equal(rounds[0].prompt, 'turn 3')
   assert.equal(rounds[11].prompt, 'turn 14')
   assert.equal(new Set(rounds.map(round => round.id)).size, 12)
+})
+
+test('branches keep sibling paths and switch between leaves without losing turns', () => {
+  const initial = createMultiTurnRound('', image, 1000, 'initial')
+  const first = createMultiTurnRound('red scarf', image, 2000, 'turn-1', 'initial')
+  const second = createMultiTurnRound('blue hat', image, 3000, 'turn-2', 'turn-1')
+  let rounds = appendMultiTurnBranch([initial], first)
+  rounds = appendMultiTurnBranch(rounds, second)
+  assert.equal(rounds.length, 3)
+
+  const branch = createMultiTurnRound('green jacket', image, 4000, 'turn-2b', 'turn-1')
+  rounds = appendMultiTurnBranch(rounds, branch)
+  assert.deepEqual(multiTurnPath(rounds, 'turn-2b').map(round => round.id), ['initial', 'turn-1', 'turn-2b'])
+  assert.deepEqual(multiTurnPath(rounds, 'turn-2').map(round => round.id), ['initial', 'turn-1', 'turn-2'])
+  assert.deepEqual(multiTurnLeaves(rounds).map(round => round.id), ['turn-2', 'turn-2b'])
+
+  const third = createMultiTurnRound('with a bag', image, 5000, 'turn-3b', 'turn-2b')
+  assert.deepEqual(multiTurnPath(rounds, 'missing'), [])
+  rounds = appendMultiTurnBranch(rounds, third)
+  assert.deepEqual(multiTurnLeaves(rounds).map(round => round.id), ['turn-2', 'turn-3b'])
+
+  const deep = [initial]
+  let parentId = 'initial'
+  for (let index = 1; index < MULTITURN_MAX_ROUNDS; index += 1) {
+    const round = createMultiTurnRound(`turn ${index}`, image, 6000 + index, `deep-${index}`, parentId)
+    deep.push(round)
+    parentId = round.id
+  }
+  const rejected = appendMultiTurnBranch(deep, createMultiTurnRound('too deep', image, 9999, 'deep-extra', parentId))
+  assert.equal(rejected.length, MULTITURN_MAX_ROUNDS)
 })

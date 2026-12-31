@@ -24,6 +24,8 @@ export interface MultiTurnBase {
 
 export interface MultiTurnRound {
   id: string
+  /** Parent round for branching; the initial round has no parent. */
+  parentId?: string
   /** Empty for the initial source image. */
   prompt: string
   image: GeneratedImage
@@ -43,9 +45,10 @@ export function validateMultiTurnInstruction(input: string): 'empty' | 'too-long
   return undefined
 }
 
-export function createMultiTurnRound(prompt: string, image: GeneratedImage, now = Date.now(), id?: string): MultiTurnRound {
+export function createMultiTurnRound(prompt: string, image: GeneratedImage, now = Date.now(), id?: string, parentId?: string): MultiTurnRound {
   return {
     id: id ?? `multiturn-${now}-${Math.random().toString(36).slice(2, 9)}`,
+    ...(parentId === undefined ? {} : { parentId }),
     prompt,
     image,
     previewSrc: imageDataUrl(image),
@@ -55,6 +58,38 @@ export function createMultiTurnRound(prompt: string, image: GeneratedImage, now 
 
 export function appendMultiTurnRound(rounds: MultiTurnRound[], round: MultiTurnRound): MultiTurnRound[] {
   return [...rounds, round].slice(-MULTITURN_MAX_ROUNDS)
+}
+
+/** Walks parent links from a leaf and returns the active path in chronological order. */
+export function multiTurnPath(rounds: MultiTurnRound[], leafId: string | null | undefined): MultiTurnRound[] {
+  if (leafId == null) return []
+  const byId = new Map(rounds.map(round => [round.id, round]))
+  const path: MultiTurnRound[] = []
+  const seen = new Set<string>()
+  let current = byId.get(leafId)
+  while (current !== undefined && !seen.has(current.id) && path.length < MULTITURN_MAX_ROUNDS * 4) {
+    seen.add(current.id)
+    path.unshift(current)
+    current = current.parentId === undefined ? undefined : byId.get(current.parentId)
+  }
+  return path
+}
+
+/** Appends a branch node without discarding sibling branches. */
+export function appendMultiTurnBranch(rounds: MultiTurnRound[], round: MultiTurnRound): MultiTurnRound[] {
+  if (round.parentId === undefined) return [...rounds, round]
+  const parentPath = multiTurnPath(rounds, round.parentId)
+  if (parentPath.length === 0 || parentPath.length >= MULTITURN_MAX_ROUNDS) return rounds
+  return [...rounds, round]
+}
+
+/** Leaves are the tip of each retained branch, including the current path. */
+export function multiTurnLeaves(rounds: MultiTurnRound[]): MultiTurnRound[] {
+  const parents = new Set<string>()
+  for (const round of rounds) {
+    if (round.parentId !== undefined) parents.add(round.parentId)
+  }
+  return rounds.filter(round => !parents.has(round.id))
 }
 
 export function buildMultiTurnRequest(current: GeneratedImage, instruction: string, base: MultiTurnBase): GenerateRequest {
