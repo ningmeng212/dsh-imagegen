@@ -3,8 +3,9 @@
  *
  * Each turn sends only the newest image plus the new instruction, so the
  * amount of context sent upstream stays constant while the conversation can
- * continue for several rounds. Rounds live only in the dialog; nothing is
- * written to localStorage or the host besides the normal generation history.
+ * continue for several rounds. Rounds live in the dialog unless the user
+ * exports a project file; nothing is written to localStorage or the host
+ * besides the normal generation history.
  */
 
 import type { GenerateRequest, GeneratedImage } from '../protocol.ts'
