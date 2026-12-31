@@ -17,4 +17,6 @@ test('invite portal script parses and exposes quota and model controls', () => {
   assert.ok(html.includes('允许的模型'))
   assert.ok(html.includes('每日不限'))
   assert.ok(html.includes('今日已用'))
+  assert.ok(html.includes('limits.dataset.models'))
+  assert.ok(html.includes('limits.dataset.sizes'))
 })

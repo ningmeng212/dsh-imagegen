@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.64.0'
+export const PLUGIN_VERSION = '1.65.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -148,6 +148,10 @@ export interface RemoteInviteDeviceUpdateInput {
   dailyQuota?: number
   /** Per-device lifetime limit override; 0 clears the limit (unlimited). */
   totalQuota?: number
+  /** Per-device model allow-list; [] clears the override and inherits the invite. */
+  models?: string[]
+  /** Per-device size allow-list; [] clears the override and inherits the invite. */
+  sizes?: string[]
 }
 
 export interface InvitePortalGalleryImage {
