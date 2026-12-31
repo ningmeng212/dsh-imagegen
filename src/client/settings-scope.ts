@@ -85,6 +85,8 @@ export interface ImageGenConfig {
   downloadTimeoutSeconds?: number
   /** Whether the open studio claims the whole left column for image history. */
   sidebarTakeover?: boolean
+  /** Optional public base URL used for shareable guest invitation links. */
+  publicBaseUrl?: string
   /* ----- deprecated legacy single-endpoint fields (migrated to channels) ----- */
   apiUrl?: string
   apiKey?: string

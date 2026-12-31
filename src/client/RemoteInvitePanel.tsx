@@ -11,10 +11,13 @@ import { errorMessage, tt } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
 import { downloadBlob } from './result-board.ts'
 import { inviteUsageCsv } from './invite-usage.ts'
+import { invitePortalUrl, normalizePublicBaseUrl } from './public-base-url.ts'
 import css from './remote-invite-panel.module.css'
 
 export interface RemoteInvitePanelProps {
   api: ImageGenApi
+  /** Optional public reverse-proxy/tunnel base used for the shareable portal link. */
+  publicBaseUrl?: string
 }
 
 interface CreatedInvite {
@@ -41,11 +44,6 @@ function formatTime(value: number): string {
   try { return new Date(value).toLocaleString() } catch { return String(value) }
 }
 
-function portalUrl(): string {
-  if (typeof window === 'undefined') return REMOTE_INVITE_API.portal
-  return `${window.location.origin}${REMOTE_INVITE_API.portal}`
-}
-
 function auditKey(action: RemoteInviteAuditAction):
   | 'remoteInvites.audit.invite-created' | 'remoteInvites.audit.invite-redeemed' | 'remoteInvites.audit.invite-revoked'
   | 'remoteInvites.audit.device-revoked' | 'remoteInvites.audit.device-denied'
@@ -62,9 +60,10 @@ function auditKey(action: RemoteInviteAuditAction):
   }
 }
 
-export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
+export function RemoteInvitePanel({ api, publicBaseUrl }: RemoteInvitePanelProps) {
   useImageGenLanguageTick()
   const t = tt
+  const portalLink = invitePortalUrl(publicBaseUrl, typeof window === 'undefined' ? '' : window.location.origin)
   const [overview, setOverview] = useState<RemoteInviteOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -286,11 +285,12 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
             {quotaLabel(created.dailyQuota)}{' · '}{totalQuotaLabel(created.totalQuota)}{' · '}{sizesLabel(created.sizes)}{' · '}{modelsLabel(created.models)}
           </p>
           <div className={css.createdRow}>
-            <code className={css.link}>{portalUrl()}</code>
-            <button type="button" className={css.secondary} onClick={() => { void copy(portalUrl(), 'link') }}>
+            <code className={css.link}>{portalLink}</code>
+            <button type="button" className={css.secondary} onClick={() => { void copy(portalLink, 'link') }}>
               {copied === 'link' ? t('remoteInvites.copied') : t('remoteInvites.copyLink')}
             </button>
           </div>
+          {normalizePublicBaseUrl(publicBaseUrl) === '' ? <p className={css.notice}>{t('remoteInvites.linkHint')}</p> : null}
           <p className={css.notice}>{t('remoteInvites.createdCodeOnly')}</p>
         </div>
       ) : null}

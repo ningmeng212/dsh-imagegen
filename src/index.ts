@@ -382,6 +382,8 @@ export const ImageGenSettingsNamespace = settingsNamespaceCompat(IMAGEGEN_SETTIN
 export interface Config {
   /** Profile-only opt-in for authenticated browser-owner remote routes. */
   remoteAccess?: 'read-only' | 'trusted-host'
+  /** Optional public base URL used for shareable guest invitation links. */
+  publicBaseUrl?: string
   /** Master switch for the plugin (routes, prompt section). */
   enabled?: boolean
   /** Announce the plugin in every agent's system prompt. */
@@ -508,6 +510,7 @@ export interface Config {
 const configSchema = z.object({
   // Deliberately NONvolatile: only the host profile may grant remote authority.
   remoteAccess: z.union([z.const('read-only'), z.const('trusted-host')]).default('read-only'),
+  publicBaseUrl: z.string().default('').volatile(),
   enabled: z.boolean().default(true).volatile(),
   announceToAgent: z.boolean().default(true).volatile(),
   allowAgentImageGeneration: z.boolean().default(true).volatile(),

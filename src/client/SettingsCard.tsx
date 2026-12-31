@@ -87,6 +87,8 @@ export interface ImageGenSettings {
   webhookEnabled?: boolean
   webhookUrl?: string
   webhookSecret?: string
+  /** Optional public base URL used for shareable guest invitation links. */
+  publicBaseUrl?: string
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover?: boolean
   storageEnabled?: boolean
@@ -134,6 +136,7 @@ export interface ImageGenSettingsCardState extends CardShell {
   webhookEnabled: CardFieldState
   webhookUrl: CardFieldState
   webhookSecret: CardFieldState
+  publicBaseUrl: CardFieldState
   sidebarTakeover: CardFieldState
   storageEnabled: CardFieldState
   storageEndpoint: CardFieldState
@@ -206,6 +209,7 @@ export class ImageGenSettingsCardController {
       booleanField('webhookEnabled'),
       textField('webhookUrl'),
       secretField('webhookSecret'),
+      textField('publicBaseUrl'),
       booleanField('sidebarTakeover'),
       booleanField('storageEnabled'),
       textField('storageEndpoint'),
@@ -252,6 +256,7 @@ export class ImageGenSettingsCardController {
       webhookEnabled: this.form.field('webhookEnabled'),
       webhookUrl: this.form.field('webhookUrl'),
       webhookSecret: this.form.field('webhookSecret'),
+      publicBaseUrl: this.form.field('publicBaseUrl'),
       sidebarTakeover: this.form.field('sidebarTakeover'),
       storageEnabled: this.form.field('storageEnabled'),
       storageEndpoint: this.form.field('storageEndpoint'),
@@ -1637,11 +1642,21 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
         </button>
         {webhookTestResult !== null ? <p className={css.hint} role="status">{webhookTestResult}</p> : null}
       </div>
+      <ValueField
+        id="dsh-imagegen-settings-public-base-url"
+        label={t('settings.publicBaseUrl')}
+        hint={t('settings.publicBaseUrlHint')}
+        placeholder="https://example.com"
+        {...fieldProps}
+        {...state.publicBaseUrl}
+        onEdit={(text) => { props.edit('publicBaseUrl', text) }}
+        onReset={() => { props.resetField('publicBaseUrl') }}
+      />
       <StorageUsagePanel api={storageUsageApi} />
       <LegacyImportPanel api={storageUsageApi} />
       <BrandKitPanel />
       <ShareBundlePanel api={storageUsageApi} />
-      <RemoteInvitePanel api={storageUsageApi} />
+      <RemoteInvitePanel api={storageUsageApi} publicBaseUrl={state.publicBaseUrl.text} />
       <ApiGatewayPanel api={storageUsageApi} />
       </SettingsGroup>
       <div className={css.footer} ref={commitBarRef}>
