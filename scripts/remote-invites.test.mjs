@@ -178,7 +178,7 @@ test('devices can be paused, resumed, and given per-device limit overrides', asy
   const now = Date.UTC(2026, 0, 15, 10, 0, 0)
   const created = await createRemoteInvite({
     name: '可控设备', scope: 'generate', ttlHours: 48, maxUses: 1,
-    dailyQuota: 1, totalQuota: 1,
+    dailyQuota: 1, totalQuota: 1, models: ['invite-model'], sizes: ['1:1'],
   }, root, now)
   const redeemed = await redeemRemoteInvite(created.code, '受控终端', root, now + 1000)
   const id = redeemed.device.id
@@ -198,10 +198,17 @@ test('devices can be paused, resumed, and given per-device limit overrides', asy
   const first = await reserveRemoteDeviceQuota(id, root, now + 6000)
   assert.deepEqual(first, { allowed: true, limit: 3, used: 1, remaining: 2, totalLimit: 5, totalUsed: 1, totalRemaining: 4 })
 
-  const cleared = await updateRemoteDevice(id, { dailyQuota: 0, totalQuota: 0 }, root, now + 7000)
+  const scoped = await updateRemoteDevice(id, { models: ['device-model', 'device-model'], sizes: ['16:9', '1:1'] }, root, now + 6500)
+  const scopedDevice = scoped.devices.find(device => device.id === id)
+  assert.deepEqual(scopedDevice?.models, ['device-model'])
+  assert.deepEqual(scopedDevice?.sizes, ['16:9', '1:1'])
+
+  const cleared = await updateRemoteDevice(id, { dailyQuota: 0, totalQuota: 0, models: [], sizes: [] }, root, now + 7000)
   const unlimited = cleared.devices.find(device => device.id === id)
   assert.equal(unlimited?.dailyQuota, undefined)
   assert.equal(unlimited?.totalQuota, undefined)
+  assert.deepEqual(unlimited?.models, ['invite-model'])
+  assert.deepEqual(unlimited?.sizes, ['1:1'])
   assert.ok(cleared.audit.some(event => event.action === 'device-paused'))
   assert.ok(cleared.audit.some(event => event.action === 'device-resumed'))
   assert.ok(cleared.audit.some(event => event.action === 'device-updated'))

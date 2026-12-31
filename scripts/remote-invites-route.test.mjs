@@ -393,7 +393,7 @@ test('owner and manage scope can pause, resume, and set per-device limits', asyn
   const routes = fixture()
   const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
   const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
-    body: { name: '受控终端', scope: 'generate', ttlHours: 2, maxUses: 1, dailyQuota: 1 }, ...owner,
+    body: { name: '受控终端', scope: 'generate', ttlHours: 2, maxUses: 1, dailyQuota: 1, models: ['test-model'], sizes: ['1:1', '16:9'] }, ...owner,
   })
   const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
     body: { code: created.body.code, name: '被控设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
@@ -428,6 +428,24 @@ test('owner and manage scope can pause, resume, and set per-device limits', asyn
   assert.equal(session.status, 200)
   assert.equal(session.body.device.dailyQuota, 3)
   assert.equal(session.body.device.totalQuota, 4)
+  assert.deepEqual(session.body.models, ['test-model'])
+  assert.deepEqual(session.body.sizes, ['1:1', '16:9'])
+
+  const scoped = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
+    body: { deviceId: device.id, models: [], sizes: ['16:9'] }, ...owner,
+  })
+  assert.equal(scoped.body.ok, true, JSON.stringify(scoped.body))
+  const scopedDevice = scoped.body.overview.devices.find(item => item.id === device.id)
+  assert.deepEqual(scopedDevice.models, ['test-model'])
+  assert.deepEqual(scopedDevice.sizes, ['16:9'])
+  const scopedSession = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.deepEqual(scopedSession.body.models, ['test-model'])
+  assert.deepEqual(scopedSession.body.sizes, ['16:9'])
+
+  const reset = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
+    body: { deviceId: device.id, sizes: [] }, ...owner,
+  })
+  assert.deepEqual(reset.body.overview.devices.find(item => item.id === device.id).sizes, ['1:1', '16:9'])
 
   const invalid = await invoke(routeOf(routes, REMOTE_INVITE_API.device), {
     body: { deviceId: device.id }, ...owner,

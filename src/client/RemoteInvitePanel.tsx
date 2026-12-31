@@ -79,7 +79,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
   const [models, setModels] = useState('')
   const [created, setCreated] = useState<CreatedInvite | null>(null)
   const [copied, setCopied] = useState<'code' | 'link' | null>(null)
-  const [editingDevice, setEditingDevice] = useState<{ id: string; daily: string; total: string } | null>(null)
+  const [editingDevice, setEditingDevice] = useState<{ id: string; daily: string; total: string; models: string; sizes: string } | null>(null)
 
   const refresh = async (): Promise<void> => {
     setLoading(true)
@@ -185,7 +185,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
 
   const updateDevice = async (
     deviceId: string,
-    patch: { paused?: boolean; dailyQuota?: number; totalQuota?: number },
+    patch: { paused?: boolean; dailyQuota?: number; totalQuota?: number; models?: string[]; sizes?: string[] },
   ): Promise<void> => {
     setBusy(true)
     setError(null)
@@ -211,7 +211,13 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
       setError(t('remoteInvites.totalQuotaInvalid'))
       return
     }
-    await updateDevice(editingDevice.id, { dailyQuota: daily, totalQuota: total })
+    const sizeList = [...new Set(editingDevice.sizes.split(/[,\n，]+/).map(item => item.trim()).filter(item => item !== ''))]
+    if (sizeList.some(item => !(PORTAL_SIZES as readonly string[]).includes(item))) {
+      setError(t('remoteInvites.sizesInvalid'))
+      return
+    }
+    const modelList = [...new Set(editingDevice.models.split(/[,\n，]+/).map(item => item.trim()).filter(item => item !== ''))].slice(0, 50)
+    await updateDevice(editingDevice.id, { dailyQuota: daily, totalQuota: total, models: modelList, sizes: sizeList })
   }
 
   const invites = overview?.invites ?? []
@@ -406,7 +412,13 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                         {device.pausedAt === undefined ? t('remoteInvites.pause') : t('remoteInvites.resume')}
                       </button>
                       <button type="button" className={css.secondary} disabled={busy}
-                        onClick={() => { setEditingDevice({ id: device.id, daily: String(device.dailyQuota ?? 0), total: String(device.totalQuota ?? 0) }) }}>
+                        onClick={() => { setEditingDevice({
+                          id: device.id,
+                          daily: String(device.dailyQuota ?? 0),
+                          total: String(device.totalQuota ?? 0),
+                          models: (device.models ?? []).join(', '),
+                          sizes: (device.sizes ?? []).join(', '),
+                        }) }}>
                         {t('remoteInvites.configure')}
                       </button>
                       <button type="button" className={css.textButton} disabled={busy} onClick={() => { void revoke({ deviceId: device.id }) }}>
@@ -425,6 +437,16 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                         {t('remoteInvites.deviceTotalLimit')}
                         <input type="number" min={0} max={10000} value={editingDevice.total}
                           onChange={event => { setEditingDevice({ ...editingDevice, total: event.target.value }) }} />
+                      </label>
+                      <label className={css.field}>
+                        {t('remoteInvites.deviceModels')}
+                        <input value={editingDevice.models} placeholder={t('remoteInvites.deviceModelsPlaceholder')}
+                          onChange={event => { setEditingDevice({ ...editingDevice, models: event.target.value }) }} />
+                      </label>
+                      <label className={css.field}>
+                        {t('remoteInvites.deviceSizes')}
+                        <input value={editingDevice.sizes} placeholder={t('remoteInvites.deviceSizesPlaceholder')}
+                          onChange={event => { setEditingDevice({ ...editingDevice, sizes: event.target.value }) }} />
                       </label>
                       <div className={css.deviceActions}>
                         <button type="button" className={css.primary} disabled={busy} onClick={() => { void saveDeviceLimits() }}>

@@ -165,6 +165,7 @@ button:disabled { opacity:.55; cursor:default; }
 <script>
 (function () {
   var API = ${JSON.stringify(PORTAL_PATHS)};
+  var PORTAL_SIZES = ['auto', '1:1', '3:4', '4:3', '9:16', '2:3', '3:2', '16:9', '21:9'];
   var state = { session: null };
   var $ = function (id) { return document.getElementById(id); };
   function setText(el, text) { el.textContent = text == null ? '' : String(text); }
@@ -199,7 +200,7 @@ button:disabled { opacity:.55; cursor:default; }
     if (action === 'device-denied') return '拒绝设备';
     if (action === 'device-paused') return '暂停设备';
     if (action === 'device-resumed') return '恢复设备';
-    if (action === 'device-updated') return '修改设备限额';
+    if (action === 'device-updated') return '修改设备设置';
     return action;
   }
   function fillSelect(select, values, selected) {
@@ -313,6 +314,8 @@ button:disabled { opacity:.55; cursor:default; }
         limits.dataset.quotaDevice = record.id;
         limits.dataset.dailyQuota = String(record.dailyQuota || 0);
         limits.dataset.totalQuota = String(record.totalQuota || 0);
+        limits.dataset.models = (record.models || []).join(',');
+        limits.dataset.sizes = (record.sizes || []).join(',');
         actions.append(pause, limits);
       }
       var button = document.createElement('button');
@@ -434,18 +437,28 @@ button:disabled { opacity:.55; cursor:default; }
       if (dailyText === null) return;
       var totalText = window.prompt('总次数上限（0 表示不限）', target.dataset.totalQuota || '0');
       if (totalText === null) return;
+      var modelsText = window.prompt('允许的模型（留空继承邀请默认；多个用逗号分隔）', target.dataset.models || '');
+      if (modelsText === null) return;
+      var sizesText = window.prompt('允许的画幅（留空继承邀请默认；如 1:1,16:9）', target.dataset.sizes || '');
+      if (sizesText === null) return;
       var dailyQuota = Number(dailyText);
       var totalQuota = Number(totalText);
+      var modelList = modelsText.split(/[,\\n，]+/).map(function (item) { return item.trim(); }).filter(Boolean);
+      var sizeList = sizesText.split(/[,\\n，]+/).map(function (item) { return item.trim(); }).filter(Boolean);
       if (!Number.isInteger(dailyQuota) || dailyQuota < 0 || dailyQuota > 1000
         || !Number.isInteger(totalQuota) || totalQuota < 0 || totalQuota > 10000) {
         setText($('manage-error'), '限额需为整数：每日 0–1000，总计 0–10000');
+        return;
+      }
+      if (sizeList.some(function (item) { return PORTAL_SIZES.indexOf(item) < 0; })) {
+        setText($('manage-error'), '画幅需为：auto、1:1、3:4、4:3、9:16、2:3、3:2、16:9、21:9');
         return;
       }
       target.disabled = true;
       try {
         await request(API.manageDevice, {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ deviceId: quotaId, dailyQuota: dailyQuota, totalQuota: totalQuota })
+          body: JSON.stringify({ deviceId: quotaId, dailyQuota: dailyQuota, totalQuota: totalQuota, models: modelList, sizes: sizeList })
         });
         await loadManage();
       } catch (error) {

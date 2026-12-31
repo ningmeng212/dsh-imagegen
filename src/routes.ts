@@ -928,13 +928,27 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     const paused = body?.paused as boolean | undefined
     const dailyQuota = body?.dailyQuota as number | undefined
     const totalQuota = body?.totalQuota as number | undefined
-    if (paused === undefined && dailyQuota === undefined && totalQuota === undefined) return { error: 'paused or quota is required' }
+    const rawModels = body?.models
+    const models = Array.isArray(rawModels)
+      ? rawModels.filter((item): item is string => typeof item === 'string')
+      : typeof rawModels === 'string' ? rawModels.split(/[,\n，]+/) : undefined
+    const rawSizes = body?.sizes
+    const sizes = (Array.isArray(rawSizes)
+      ? rawSizes.filter((item): item is string => typeof item === 'string')
+      : typeof rawSizes === 'string' ? rawSizes.split(/[,\n，]+/) : undefined)
+      ?.map(item => item.trim())
+      .filter(item => (allowedPortalSizes as readonly string[]).includes(item))
+    if (paused === undefined && dailyQuota === undefined && totalQuota === undefined && models === undefined && sizes === undefined) {
+      return { error: 'paused, quota, or allow-list is required' }
+    }
     return {
       input: {
         deviceId,
         ...paused === undefined ? {} : { paused },
         ...dailyQuota === undefined ? {} : { dailyQuota },
         ...totalQuota === undefined ? {} : { totalQuota },
+        ...models === undefined ? {} : { models },
+        ...sizes === undefined ? {} : { sizes },
       },
     }
   }
@@ -3189,6 +3203,8 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             ...parsed.input.paused === undefined ? {} : { paused: parsed.input.paused },
             ...parsed.input.dailyQuota === undefined ? {} : { dailyQuota: parsed.input.dailyQuota },
             ...parsed.input.totalQuota === undefined ? {} : { totalQuota: parsed.input.totalQuota },
+            ...parsed.input.models === undefined ? {} : { models: parsed.input.models },
+            ...parsed.input.sizes === undefined ? {} : { sizes: parsed.input.sizes },
           })
           writeJson(res, 200, { ok: true, overview: { ...updated, trustedHost: remoteAccess() === 'trusted-host' } })
         } catch (error) {
@@ -3513,6 +3529,8 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             ...parsed.input.paused === undefined ? {} : { paused: parsed.input.paused },
             ...parsed.input.dailyQuota === undefined ? {} : { dailyQuota: parsed.input.dailyQuota },
             ...parsed.input.totalQuota === undefined ? {} : { totalQuota: parsed.input.totalQuota },
+            ...parsed.input.models === undefined ? {} : { models: parsed.input.models },
+            ...parsed.input.sizes === undefined ? {} : { sizes: parsed.input.sizes },
           }, undefined, undefined, guest.device.name)
           writeJson(res, 200, { ok: true, overview: { ...await inviteOverview(), ...updated, trustedHost: remoteAccess() === 'trusted-host' } })
         } catch (error) {

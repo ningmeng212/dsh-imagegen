@@ -431,7 +431,7 @@ export async function revokeRemoteDevice(id: string, root = imageDataRoot(), now
  */
 export async function updateRemoteDevice(
   id: string,
-  input: { paused?: boolean; dailyQuota?: number; totalQuota?: number },
+  input: { paused?: boolean; dailyQuota?: number; totalQuota?: number; models?: string[]; sizes?: string[] },
   root = imageDataRoot(),
   now = Date.now(),
   actor?: string,
@@ -470,7 +470,27 @@ export async function updateRemoteDevice(
         quotaChanged = true
       }
     }
-    if (quotaChanged) {
+    let accessChanged = false
+    const invite = store.invites.find(item => item.id === device.inviteId)
+    if (input.models !== undefined) {
+      const next = normalizeModels(input.models) ?? normalizeModels(invite?.models)
+      if (next === undefined) {
+        if (device.models !== undefined) { delete device.models; accessChanged = true }
+      } else if (device.models === undefined || device.models.length !== next.length || device.models.some((item, index) => item !== next[index])) {
+        device.models = [...next]
+        accessChanged = true
+      }
+    }
+    if (input.sizes !== undefined) {
+      const next = normalizeSizes(input.sizes) ?? normalizeSizes(invite?.sizes)
+      if (next === undefined) {
+        if (device.sizes !== undefined) { delete device.sizes; accessChanged = true }
+      } else if (device.sizes === undefined || device.sizes.length !== next.length || device.sizes.some((item, index) => item !== next[index])) {
+        device.sizes = [...next]
+        accessChanged = true
+      }
+    }
+    if (quotaChanged || accessChanged) {
       changed = true
       pushAudit(store, 'device-updated', now, { deviceId: id, inviteId: device.inviteId, name: device.name, ...actor === undefined ? {} : { actor } })
     }
