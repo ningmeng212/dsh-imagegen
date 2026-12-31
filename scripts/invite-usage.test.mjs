@@ -30,3 +30,12 @@ test('invite usage CSV handles no devices and no usage', () => {
   const [line] = inviteUsageCsv([{ id: 'd', inviteId: 'i', name: '新设备', scope: 'manage', createdAt: now, expiresAt: now + 1000 }], now).trimEnd().split('\r\n').slice(1)
   assert.ok(line.startsWith('新设备,manage,active,,0,,,0,,,,'))
 })
+
+test('invite usage CSV marks paused devices', () => {
+  const csv = inviteUsageCsv([{
+    id: 'd3', inviteId: 'i3', name: '暂停设备', scope: 'generate', createdAt: now - 1000,
+    expiresAt: now + 3600_000, pausedAt: now - 500,
+  }], now)
+  const [, line] = csv.trimEnd().split('\r\n')
+  assert.ok(line.startsWith('暂停设备,generate,paused,'))
+})

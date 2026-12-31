@@ -124,6 +124,7 @@ function isScope(value: unknown): value is RemoteInviteScope {
 function isAuditAction(value: unknown): value is RemoteInviteAuditAction {
   return value === 'invite-created' || value === 'invite-redeemed' || value === 'invite-revoked'
     || value === 'device-revoked' || value === 'device-denied'
+    || value === 'device-paused' || value === 'device-resumed' || value === 'device-updated'
 }
 
 /** Normalize an optional allow-list; an empty result means "all models". */
@@ -253,6 +254,7 @@ function readStoredDevice(value: unknown): StoredDevice | undefined {
     ...usageTotal === undefined ? {} : { usageTotal },
     ...typeof record.lastSeenAt === 'number' ? { lastSeenAt: record.lastSeenAt } : {},
     ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
+    ...typeof record.pausedAt === 'number' ? { pausedAt: record.pausedAt } : {},
   }
 }
 
@@ -318,7 +320,7 @@ function inviteActive(record: StoredInvite, now: number): boolean {
 }
 
 function deviceActive(record: StoredDevice, now: number): boolean {
-  return record.revokedAt === undefined && record.expiresAt > now
+  return record.revokedAt === undefined && record.pausedAt === undefined && record.expiresAt > now
 }
 
 /** Safe public view of every invite and device (never exposes digests). */
@@ -414,6 +416,65 @@ export async function revokeRemoteDevice(id: string, root = imageDataRoot(), now
       pushAudit(store, 'device-revoked', now, { deviceId: id, inviteId: device.inviteId, name: device.name })
       await writeStore(root, store)
     }
+    return {
+      trustedHost: false,
+      invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
+      devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+      audit: [...store.audit],
+    }
+  })
+}
+
+/**
+ * Pause/resume one device or override its per-device generation limits.
+ * Paused devices keep their history and can be resumed without a new invite.
+ */
+export async function updateRemoteDevice(
+  id: string,
+  input: { paused?: boolean; dailyQuota?: number; totalQuota?: number },
+  root = imageDataRoot(),
+  now = Date.now(),
+  actor?: string,
+): Promise<RemoteInviteOverview> {
+  return await mutate(async () => {
+    const store = await readStore(root)
+    const device = store.devices.find(item => item.id === id)
+    if (device === undefined) throw new RemoteInviteError('device-not-found', '设备不存在')
+    if (device.revokedAt !== undefined) throw new RemoteInviteError('device-revoked', '设备已撤销')
+    let changed = false
+    if (input.paused === true && device.pausedAt === undefined) {
+      device.pausedAt = now
+      changed = true
+      pushAudit(store, 'device-paused', now, { deviceId: id, inviteId: device.inviteId, name: device.name, ...actor === undefined ? {} : { actor } })
+    } else if (input.paused === false && device.pausedAt !== undefined) {
+      delete device.pausedAt
+      changed = true
+      pushAudit(store, 'device-resumed', now, { deviceId: id, inviteId: device.inviteId, name: device.name, ...actor === undefined ? {} : { actor } })
+    }
+    let quotaChanged = false
+    if (input.dailyQuota !== undefined) {
+      const dailyQuota = clampInteger(input.dailyQuota, REMOTE_INVITE_DAILY_QUOTA.default, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+      if (dailyQuota > 0) {
+        if (device.dailyQuota !== dailyQuota) { device.dailyQuota = dailyQuota; quotaChanged = true }
+      } else if (device.dailyQuota !== undefined) {
+        delete device.dailyQuota
+        quotaChanged = true
+      }
+    }
+    if (input.totalQuota !== undefined) {
+      const totalQuota = clampInteger(input.totalQuota, REMOTE_INVITE_TOTAL_QUOTA.default, REMOTE_INVITE_TOTAL_QUOTA.min, REMOTE_INVITE_TOTAL_QUOTA.max)
+      if (totalQuota > 0) {
+        if (device.totalQuota !== totalQuota) { device.totalQuota = totalQuota; quotaChanged = true }
+      } else if (device.totalQuota !== undefined) {
+        delete device.totalQuota
+        quotaChanged = true
+      }
+    }
+    if (quotaChanged) {
+      changed = true
+      pushAudit(store, 'device-updated', now, { deviceId: id, inviteId: device.inviteId, name: device.name, ...actor === undefined ? {} : { actor } })
+    }
+    if (changed) await writeStore(root, store)
     return {
       trustedHost: false,
       invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
@@ -572,7 +633,7 @@ export function inviteIsActive(invite: RemoteInviteRecord, now = Date.now()): bo
 }
 
 export function deviceIsActive(device: RemoteDeviceRecord, now = Date.now()): boolean {
-  return device.revokedAt === undefined && device.expiresAt > now
+  return device.revokedAt === undefined && device.pausedAt === undefined && device.expiresAt > now
 }
 
 /** Test/utility: digest helper for deterministic assertions. */

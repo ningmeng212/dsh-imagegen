@@ -6,7 +6,7 @@
 import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type DataFolderId, type DataFolderListing, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import { STORAGE_AUDIT_API, STORAGE_CLEAN_API, type StorageAudit, type StorageCleanAction, type StorageCleanResult } from '../protocol.ts'
-import type { GalleryContents, GalleryFolderAction, GalleryPlacement, RemoteInviteCreateInput, RemoteInviteCreateResult, RemoteInviteOverview, RemoteInviteRevokeInput } from '../protocol.ts'
+import type { GalleryContents, GalleryFolderAction, GalleryPlacement, RemoteInviteCreateInput, RemoteInviteCreateResult, RemoteInviteDeviceUpdateInput, RemoteInviteOverview, RemoteInviteRevokeInput } from '../protocol.ts'
 import { REMOTE_INVITE_API } from '../protocol.ts'
 import type { GenerationQueueState } from '../protocol.ts'
 import { activeImageGenLanguage } from './helpers.ts'
@@ -823,6 +823,17 @@ export class ImageGenApi {
   /** Revoke one invite (and its devices) or one device. */
   async remoteInviteRevoke(input: RemoteInviteRevokeInput): Promise<RemoteInviteOverview> {
     const response = await fetch(REMOTE_INVITE_API.revoke, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    const body = await readEnvelope<{ ok: true; overview: RemoteInviteOverview }>(response)
+    return body.overview
+  }
+
+  /** Pause/resume a device or override its per-device generation limits. */
+  async remoteInviteUpdateDevice(input: RemoteInviteDeviceUpdateInput): Promise<RemoteInviteOverview> {
+    const response = await fetch(REMOTE_INVITE_API.device, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(input),

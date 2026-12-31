@@ -31,6 +31,7 @@ export const REMOTE_INVITE_API = {
   overview: '/api/dsh-imagegen/remote-invites',
   create: '/api/dsh-imagegen/remote-invites/create',
   revoke: '/api/dsh-imagegen/remote-invites/revoke',
+  device: '/api/dsh-imagegen/remote-invites/device',
   portal: '/api/dsh-imagegen/invite',
   redeem: '/api/dsh-imagegen/invite/redeem',
   session: '/api/dsh-imagegen/invite/session',
@@ -40,6 +41,7 @@ export const REMOTE_INVITE_API = {
   manage: '/api/dsh-imagegen/invite/manage',
   manageCreate: '/api/dsh-imagegen/invite/manage/create',
   manageRevoke: '/api/dsh-imagegen/invite/manage/revoke',
+  manageDevice: '/api/dsh-imagegen/invite/manage/device',
   signout: '/api/dsh-imagegen/invite/signout',
 } as const
 
@@ -87,11 +89,14 @@ export interface RemoteDeviceRecord {
   usageTotal?: number
   lastSeenAt?: number
   revokedAt?: number
+  /** Owner/manager pause; paused devices fail guest authentication until resumed. */
+  pausedAt?: number
 }
 
 export type RemoteInviteAuditAction =
   | 'invite-created' | 'invite-redeemed' | 'invite-revoked'
   | 'device-revoked' | 'device-denied'
+  | 'device-paused' | 'device-resumed' | 'device-updated'
 
 export interface RemoteInviteAuditEvent {
   id: string
@@ -133,6 +138,16 @@ export interface RemoteInviteCreateResult {
 export interface RemoteInviteRevokeInput {
   inviteId?: string
   deviceId?: string
+}
+
+export interface RemoteInviteDeviceUpdateInput {
+  deviceId: string
+  /** True pauses the device, false resumes it. */
+  paused?: boolean
+  /** Per-device UTC-day limit override; 0 clears the limit (unlimited). */
+  dailyQuota?: number
+  /** Per-device lifetime limit override; 0 clears the limit (unlimited). */
+  totalQuota?: number
 }
 
 export interface InvitePortalGalleryImage {
