@@ -59,6 +59,10 @@ export interface RemoteInviteRecord {
   uses: number
   /** Per-device UTC-day generation limit; omitted or 0 means unlimited. */
   dailyQuota?: number
+  /** Per-device lifetime generation limit; omitted or 0 means unlimited. */
+  totalQuota?: number
+  /** Allowed portal size keys; omitted or empty means every size. */
+  sizes?: string[]
   /** Allowed model aliases; omitted or empty means every portal model. */
   models?: string[]
   revokedAt?: number
@@ -73,10 +77,14 @@ export interface RemoteDeviceRecord {
   expiresAt: number
   /** Copied from the invite at redemption time. */
   dailyQuota?: number
+  totalQuota?: number
+  sizes?: string[]
   models?: string[]
   /** UTC calendar day key (YYYY-MM-DD) of usageCount. */
   usageDay?: string
   usageCount?: number
+  /** Lifetime number of reserved generations (includes refunded attempts). */
+  usageTotal?: number
   lastSeenAt?: number
   revokedAt?: number
 }
@@ -111,6 +119,8 @@ export interface RemoteInviteCreateInput {
   ttlHours?: number
   maxUses?: number
   dailyQuota?: number
+  totalQuota?: number
+  sizes?: string[]
   models?: string[]
 }
 

@@ -329,3 +329,60 @@ test('guest daily quota and model allow-list limit session options and generatio
   assert.equal(denied.status, 403)
   assert.equal(denied.body.code, 'model-not-allowed')
 })
+
+test('guest total quota and size allow-list limit session options and generation', async () => {
+  let attempts = 0
+  const runtime = {
+    run: async () => {
+      attempts += 1
+      return { images: [{ b64: png, mime: 'image/png', width: 1, height: 1 }] }
+    },
+    queue: { setConcurrency() {} },
+  }
+  const routes = fixture({ runtime })
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: {
+      name: '总次数配额设备', scope: 'generate', ttlHours: 2, maxUses: 1,
+      totalQuota: 1, sizes: ['1:1', 'bad-size'], models: ['test-model'],
+    }, ...owner,
+  })
+  assert.equal(created.body.invite.totalQuota, 1)
+  assert.deepEqual(created.body.invite.sizes, ['1:1'])
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '总次数终端' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const guest = { headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' }
+
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.equal(session.status, 200)
+  assert.equal(session.body.device.totalQuota, 1)
+  assert.deepEqual(session.body.device.sizes, ['1:1'])
+  assert.equal(session.body.device.remainingTotal, 1)
+  assert.deepEqual(session.body.sizes, ['1:1'])
+
+  const wrongSize = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'a lighthouse', size: '16:9', quality: 'auto', n: 1 }, ...guest,
+  })
+  assert.equal(wrongSize.status, 403)
+  assert.equal(wrongSize.body.code, 'size-not-allowed')
+  assert.equal(attempts, 0)
+
+  const ok = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'a lighthouse', size: '1:1', quality: 'auto', n: 1 }, ...guest,
+  })
+  assert.equal(ok.status, 200)
+  assert.equal(attempts, 1)
+
+  const after = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.equal(after.body.device.usageTotal, 1)
+  assert.equal(after.body.device.remainingTotal, 0)
+
+  const blocked = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'a lighthouse', size: '1:1', quality: 'auto', n: 1 }, ...guest,
+  })
+  assert.equal(blocked.status, 429)
+  assert.equal(blocked.body.code, 'total-quota-exceeded')
+  assert.equal(attempts, 1)
+})

@@ -136,3 +136,38 @@ test('daily quota and model allow-list are inherited, reserved, refunded, and re
   assert.equal(free.limit, 0)
   assert.equal('remaining' in free, false)
 })
+
+test('total quota and size allow-list are inherited and enforced across UTC days', async () => {
+  const root = await tempRoot()
+  const now = Date.UTC(2026, 0, 15, 10, 0, 0)
+  const created = await createRemoteInvite({
+    name: '总次数设备', scope: 'generate', ttlHours: 48, maxUses: 1,
+    totalQuota: 2, sizes: ['1:1', '16:9', '1:1', 'bad'],
+  }, root, now)
+  assert.equal(created.invite.totalQuota, 2)
+  assert.deepEqual(created.invite.sizes, ['1:1', '16:9', 'bad'])
+
+  const redeemed = await redeemRemoteInvite(created.code, '总次数终端', root, now + 1000)
+  assert.equal(redeemed.device.totalQuota, 2)
+  assert.deepEqual(redeemed.device.sizes, ['1:1', '16:9', 'bad'])
+
+  const first = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 2000)
+  assert.deepEqual(first, { allowed: true, limit: 0, used: 1, totalLimit: 2, totalUsed: 1, totalRemaining: 1 })
+  const second = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 3000)
+  assert.deepEqual(second, { allowed: true, limit: 0, used: 2, totalLimit: 2, totalUsed: 2, totalRemaining: 0 })
+  const blocked = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 4000)
+  assert.deepEqual(blocked, { allowed: false, limit: 2, used: 2, remaining: 0, period: 'total' })
+
+  // A failure after midnight refunds lifetime usage even though the UTC-day bucket changed.
+  const nextDay = now + 24 * 60 * 60 * 1000
+  await refundRemoteDeviceQuota(redeemed.device.id, root, nextDay)
+  const resumed = await reserveRemoteDeviceQuota(redeemed.device.id, root, nextDay + 1000)
+  assert.deepEqual(resumed, { allowed: true, limit: 0, used: 1, totalLimit: 2, totalUsed: 2, totalRemaining: 0 })
+  const finalBlocked = await reserveRemoteDeviceQuota(redeemed.device.id, root, nextDay + 2000)
+  assert.equal(finalBlocked.allowed, false)
+  assert.equal(finalBlocked.period, 'total')
+
+  const listed = await listRemoteInvites(root)
+  assert.equal(listed.devices[0].usageTotal, 2)
+  assert.deepEqual(listed.devices[0].sizes, ['1:1', '16:9', 'bad'])
+})

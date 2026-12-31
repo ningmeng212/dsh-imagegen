@@ -28,7 +28,9 @@ export const REMOTE_INVITE_AUDIT_LIMIT = 300
 export const REMOTE_INVITE_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
 export const REMOTE_INVITE_MAX_USES = { min: 1, max: 20, default: 1 } as const
 export const REMOTE_INVITE_DAILY_QUOTA = { min: 0, max: 1000, default: 0 } as const
+export const REMOTE_INVITE_TOTAL_QUOTA = { min: 0, max: 10000, default: 0 } as const
 export const REMOTE_INVITE_MODEL_LIMIT = 50
+export const REMOTE_INVITE_SIZE_LIMIT = 12
 
 interface StoredInvite extends RemoteInviteRecord {
   codeHash: string
@@ -140,6 +142,22 @@ function normalizeModels(value: unknown): string[] | undefined {
   return models.length > 0 ? models : undefined
 }
 
+/** Normalize an optional size allow-list; an empty result means "all sizes". */
+function normalizeSizes(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const seen = new Set<string>()
+  const sizes: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const size = item.trim().slice(0, 32)
+    if (size === '' || seen.has(size)) continue
+    seen.add(size)
+    sizes.push(size)
+    if (sizes.length >= REMOTE_INVITE_SIZE_LIMIT) break
+  }
+  return sizes.length > 0 ? sizes : undefined
+}
+
 /** UTC day key used for deterministic daily quota resets. */
 export function remoteInviteDayKey(now = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10)
@@ -180,6 +198,8 @@ function readStoredInvite(value: unknown): StoredInvite | undefined {
     || typeof record.expiresAt !== 'number' || typeof record.maxUses !== 'number'
     || typeof record.uses !== 'number' || typeof record.codeHash !== 'string') return undefined
   const dailyQuota = clampInteger(record.dailyQuota, 0, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+  const totalQuota = clampInteger(record.totalQuota, 0, REMOTE_INVITE_TOTAL_QUOTA.min, REMOTE_INVITE_TOTAL_QUOTA.max)
+  const sizes = normalizeSizes(record.sizes)
   const models = normalizeModels(record.models)
   return {
     id: record.id,
@@ -191,6 +211,8 @@ function readStoredInvite(value: unknown): StoredInvite | undefined {
     uses: record.uses,
     codeHash: record.codeHash,
     ...dailyQuota > 0 ? { dailyQuota } : {},
+    ...totalQuota > 0 ? { totalQuota } : {},
+    ...sizes === undefined ? {} : { sizes },
     ...models === undefined ? {} : { models },
     ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
   }
@@ -204,10 +226,15 @@ function readStoredDevice(value: unknown): StoredDevice | undefined {
     || typeof record.createdAt !== 'number' || typeof record.expiresAt !== 'number'
     || typeof record.tokenHash !== 'string') return undefined
   const dailyQuota = clampInteger(record.dailyQuota, 0, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+  const totalQuota = clampInteger(record.totalQuota, 0, REMOTE_INVITE_TOTAL_QUOTA.min, REMOTE_INVITE_TOTAL_QUOTA.max)
+  const sizes = normalizeSizes(record.sizes)
   const models = normalizeModels(record.models)
   const usageDay = typeof record.usageDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(record.usageDay) ? record.usageDay : undefined
   const usageCount = typeof record.usageCount === 'number' && Number.isFinite(record.usageCount) && record.usageCount >= 0
     ? Math.floor(record.usageCount)
+    : undefined
+  const usageTotal = typeof record.usageTotal === 'number' && Number.isFinite(record.usageTotal) && record.usageTotal >= 0
+    ? Math.floor(record.usageTotal)
     : undefined
   return {
     id: record.id,
@@ -218,9 +245,12 @@ function readStoredDevice(value: unknown): StoredDevice | undefined {
     expiresAt: record.expiresAt,
     tokenHash: record.tokenHash,
     ...dailyQuota > 0 ? { dailyQuota } : {},
+    ...totalQuota > 0 ? { totalQuota } : {},
+    ...sizes === undefined ? {} : { sizes },
     ...models === undefined ? {} : { models },
     ...usageDay === undefined ? {} : { usageDay },
     ...usageCount === undefined ? {} : { usageCount },
+    ...usageTotal === undefined ? {} : { usageTotal },
     ...typeof record.lastSeenAt === 'number' ? { lastSeenAt: record.lastSeenAt } : {},
     ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
   }
@@ -318,6 +348,8 @@ export async function createRemoteInvite(
   const ttlHours = clampInteger(input.ttlHours, REMOTE_INVITE_TTL_HOURS.default, REMOTE_INVITE_TTL_HOURS.min, REMOTE_INVITE_TTL_HOURS.max)
   const maxUses = clampInteger(input.maxUses, REMOTE_INVITE_MAX_USES.default, REMOTE_INVITE_MAX_USES.min, REMOTE_INVITE_MAX_USES.max)
   const dailyQuota = clampInteger(input.dailyQuota, REMOTE_INVITE_DAILY_QUOTA.default, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+  const totalQuota = clampInteger(input.totalQuota, REMOTE_INVITE_TOTAL_QUOTA.default, REMOTE_INVITE_TOTAL_QUOTA.min, REMOTE_INVITE_TOTAL_QUOTA.max)
+  const sizes = normalizeSizes(input.sizes)
   const models = normalizeModels(input.models)
   const code = createInviteCode()
   const invite: StoredInvite = {
@@ -330,6 +362,8 @@ export async function createRemoteInvite(
     uses: 0,
     codeHash: sha256(normalizeInviteCode(code)),
     ...dailyQuota > 0 ? { dailyQuota } : {},
+    ...totalQuota > 0 ? { totalQuota } : {},
+    ...sizes === undefined ? {} : { sizes },
     ...models === undefined ? {} : { models },
   }
   return await mutate(async () => {
@@ -420,6 +454,8 @@ export async function redeemRemoteInvite(
       expiresAt: invite.expiresAt,
       tokenHash: sha256(token),
       ...invite.dailyQuota === undefined ? {} : { dailyQuota: invite.dailyQuota },
+      ...invite.totalQuota === undefined ? {} : { totalQuota: invite.totalQuota },
+      ...invite.sizes === undefined ? {} : { sizes: [...invite.sizes] },
       ...invite.models === undefined ? {} : { models: [...invite.models] },
     }
     invite.uses += 1
@@ -468,7 +504,16 @@ export async function reserveRemoteDeviceQuota(
   deviceId: string,
   root = imageDataRoot(),
   now = Date.now(),
-): Promise<{ allowed: boolean; limit: number; used: number; remaining?: number }> {
+): Promise<{
+  allowed: boolean
+  limit: number
+  used: number
+  remaining?: number
+  period?: 'day' | 'total'
+  totalLimit?: number
+  totalUsed?: number
+  totalRemaining?: number
+}> {
   return await mutate(async () => {
     const store = await readStore(root)
     const device = store.devices.find(item => item.id === deviceId)
@@ -477,18 +522,29 @@ export async function reserveRemoteDeviceQuota(
     }
     const day = remoteInviteDayKey(now)
     const used = device.usageDay === day ? device.usageCount ?? 0 : 0
+    const totalUsed = device.usageTotal ?? 0
+    const totalLimit = device.totalQuota ?? 0
+    if (totalLimit > 0 && totalUsed >= totalLimit) {
+      return { allowed: false, limit: totalLimit, used: totalUsed, remaining: 0, period: 'total' }
+    }
     const limit = device.dailyQuota ?? 0
     if (limit > 0 && used >= limit) {
-      return { allowed: false, limit, used, remaining: 0 }
+      return { allowed: false, limit, used, remaining: 0, period: 'day' }
     }
     device.usageDay = day
     device.usageCount = used + 1
+    device.usageTotal = totalUsed + 1
     await writeStore(root, store)
     return {
       allowed: true,
       limit,
       used: used + 1,
       ...limit > 0 ? { remaining: Math.max(0, limit - (used + 1)) } : {},
+      ...totalLimit > 0 ? {
+        totalLimit,
+        totalUsed: totalUsed + 1,
+        totalRemaining: Math.max(0, totalLimit - (totalUsed + 1)),
+      } : {},
     }
   })
 }
@@ -502,8 +558,11 @@ export async function refundRemoteDeviceQuota(
   await mutate(async () => {
     const store = await readStore(root)
     const device = store.devices.find(item => item.id === deviceId)
-    if (device === undefined || device.usageDay !== remoteInviteDayKey(now)) return
-    device.usageCount = Math.max(0, (device.usageCount ?? 0) - 1)
+    if (device === undefined) return
+    if (device.usageTotal !== undefined) device.usageTotal = Math.max(0, device.usageTotal - 1)
+    if (device.usageDay === remoteInviteDayKey(now)) {
+      device.usageCount = Math.max(0, (device.usageCount ?? 0) - 1)
+    }
     await writeStore(root, store)
   })
 }

@@ -144,6 +144,8 @@ button:disabled { opacity:.55; cursor:default; }
           <div class="field" style="max-width:120px"><label for="manage-ttl">有效小时</label><input id="manage-ttl" type="number" min="1" max="720" value="24"></div>
           <div class="field" style="max-width:120px"><label for="manage-uses">可用次数</label><input id="manage-uses" type="number" min="1" max="20" value="1"></div>
           <div class="field" style="max-width:150px"><label for="manage-quota">每日生成上限</label><input id="manage-quota" type="number" min="0" max="1000" value="0" title="0 表示不限；按 UTC 日重置"></div>
+          <div class="field" style="max-width:150px"><label for="manage-total-quota">总生成上限</label><input id="manage-total-quota" type="number" min="0" max="10000" value="0" title="0 表示不限；不随日期重置"></div>
+          <div class="field"><label for="manage-sizes">允许的画幅</label><input id="manage-sizes" maxlength="200" placeholder="留空=全部；如 1:1,16:9"></div>
           <div class="field"><label for="manage-models">允许的模型</label><input id="manage-models" maxlength="500" placeholder="留空=全部；逗号分隔"></div>
           <button id="manage-create-button" type="submit">生成邀请码</button>
         </div>
@@ -249,6 +251,8 @@ button:disabled { opacity:.55; cursor:default; }
       var quotaMeta = session.device.dailyQuota && session.device.dailyQuota > 0
         ? ' · 每日 ' + session.device.dailyQuota + ' 次' + (typeof session.device.remainingToday === 'number' ? '（今日剩余 ' + session.device.remainingToday + ' 次）' : '')
         : ' · 每日不限';
+      if (session.device.totalQuota && session.device.totalQuota > 0) quotaMeta += ' · 总计 ' + session.device.totalQuota + ' 次' + (typeof session.device.remainingTotal === 'number' ? '（总剩余 ' + session.device.remainingTotal + ' 次）' : '');
+      if (session.sizes && session.sizes.length > 0 && session.sizes.length < 9) quotaMeta += ' · 可用画幅：' + session.sizes.join('、');
       if (session.device.models && session.device.models.length > 0) quotaMeta += ' · 模型：' + session.device.models.join('、');
       setText($('device-meta'), '权限：' + scopeLabel(session.device.scope) + quotaMeta + ' · 有效期至 ' + formatTime(session.device.expiresAt));
       setText($('scope-badge'), scopeLabel(session.device.scope));
@@ -282,13 +286,15 @@ button:disabled { opacity:.55; cursor:default; }
       var title = document.createElement('div'); setText(title, record.name || '未命名');
       var meta = document.createElement('div'); meta.className = 'meta';
       var quota = record.dailyQuota && record.dailyQuota > 0 ? ' · 每日 ' + record.dailyQuota + ' 次' : ' · 每日不限';
+      var totalQuota = record.totalQuota && record.totalQuota > 0 ? ' · 总计 ' + record.totalQuota + ' 次' : ' · 总计不限';
+      var sizeText = record.sizes && record.sizes.length > 0 ? ' · 画幅：' + record.sizes.join('、') : ' · 全部画幅';
       var modelText = record.models && record.models.length > 0 ? ' · 模型：' + record.models.join('、') : ' · 全部模型';
       if (kind === 'invite') {
-        setText(meta, scopeLabel(record.scope) + ' · ' + record.uses + '/' + record.maxUses + ' 次' + quota + modelText + ' · 有效至 ' + formatTime(record.expiresAt) + (record.revokedAt ? ' · 已撤销' : ''));
+        setText(meta, scopeLabel(record.scope) + ' · ' + record.uses + '/' + record.maxUses + ' 次' + quota + totalQuota + sizeText + modelText + ' · 有效至 ' + formatTime(record.expiresAt) + (record.revokedAt ? ' · 已撤销' : ''));
       } else {
         var today = new Date().toISOString().slice(0, 10);
         var used = record.usageDay === today ? (record.usageCount || 0) : 0;
-        setText(meta, scopeLabel(record.scope) + quota + ' · 今日已用 ' + used + ' 次' + modelText + ' · 最近活动 ' + formatTime(record.lastSeenAt || record.createdAt) + (record.revokedAt ? ' · 已撤销' : ''));
+        setText(meta, scopeLabel(record.scope) + quota + totalQuota + ' · 今日已用 ' + used + ' 次 · 累计已用 ' + (record.usageTotal || 0) + ' 次' + sizeText + modelText + ' · 最近活动 ' + formatTime(record.lastSeenAt || record.createdAt) + (record.revokedAt ? ' · 已撤销' : ''));
       }
       info.append(title, meta);
       var button = document.createElement('button');
@@ -382,6 +388,8 @@ button:disabled { opacity:.55; cursor:default; }
           ttlHours: Number($('manage-ttl').value),
           maxUses: Number($('manage-uses').value),
           dailyQuota: Number($('manage-quota').value),
+          totalQuota: Number($('manage-total-quota').value),
+          sizes: $('manage-sizes').value.split(/[,\\n，]+/).map(function (item) { return item.trim(); }).filter(Boolean),
           models: $('manage-models').value.split(/[,\\n，]+/).map(function (item) { return item.trim(); }).filter(Boolean)
         })
       });
