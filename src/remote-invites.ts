@@ -27,6 +27,8 @@ export const REMOTE_DEVICE_LIMIT = 200
 export const REMOTE_INVITE_AUDIT_LIMIT = 300
 export const REMOTE_INVITE_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
 export const REMOTE_INVITE_MAX_USES = { min: 1, max: 20, default: 1 } as const
+export const REMOTE_INVITE_DAILY_QUOTA = { min: 0, max: 1000, default: 0 } as const
+export const REMOTE_INVITE_MODEL_LIMIT = 50
 
 interface StoredInvite extends RemoteInviteRecord {
   codeHash: string
@@ -122,6 +124,38 @@ function isAuditAction(value: unknown): value is RemoteInviteAuditAction {
     || value === 'device-revoked' || value === 'device-denied'
 }
 
+/** Normalize an optional allow-list; an empty result means "all models". */
+function normalizeModels(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const seen = new Set<string>()
+  const models: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const model = item.trim().slice(0, 120)
+    if (model === '' || seen.has(model)) continue
+    seen.add(model)
+    models.push(model)
+    if (models.length >= REMOTE_INVITE_MODEL_LIMIT) break
+  }
+  return models.length > 0 ? models : undefined
+}
+
+/** UTC day key used for deterministic daily quota resets. */
+export function remoteInviteDayKey(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10)
+}
+
+/** Current UTC-day usage and remaining quota for one device. */
+export function remoteDeviceDailyUsage(device: RemoteDeviceRecord, now = Date.now()): { limit: number; used: number; remaining?: number } {
+  const limit = device.dailyQuota ?? 0
+  const used = device.usageDay === remoteInviteDayKey(now) ? device.usageCount ?? 0 : 0
+  return {
+    limit,
+    used,
+    ...limit > 0 ? { remaining: Math.max(0, limit - used) } : {},
+  }
+}
+
 function readStoredAudit(value: unknown): RemoteInviteAuditEvent | undefined {
   if (value === null || typeof value !== 'object') return undefined
   const record = value as Record<string, unknown>
@@ -145,6 +179,8 @@ function readStoredInvite(value: unknown): StoredInvite | undefined {
     || !isScope(record.scope) || typeof record.createdAt !== 'number'
     || typeof record.expiresAt !== 'number' || typeof record.maxUses !== 'number'
     || typeof record.uses !== 'number' || typeof record.codeHash !== 'string') return undefined
+  const dailyQuota = clampInteger(record.dailyQuota, 0, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+  const models = normalizeModels(record.models)
   return {
     id: record.id,
     name: record.name,
@@ -154,6 +190,8 @@ function readStoredInvite(value: unknown): StoredInvite | undefined {
     maxUses: record.maxUses,
     uses: record.uses,
     codeHash: record.codeHash,
+    ...dailyQuota > 0 ? { dailyQuota } : {},
+    ...models === undefined ? {} : { models },
     ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
   }
 }
@@ -165,6 +203,12 @@ function readStoredDevice(value: unknown): StoredDevice | undefined {
     || typeof record.name !== 'string' || !isScope(record.scope)
     || typeof record.createdAt !== 'number' || typeof record.expiresAt !== 'number'
     || typeof record.tokenHash !== 'string') return undefined
+  const dailyQuota = clampInteger(record.dailyQuota, 0, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+  const models = normalizeModels(record.models)
+  const usageDay = typeof record.usageDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(record.usageDay) ? record.usageDay : undefined
+  const usageCount = typeof record.usageCount === 'number' && Number.isFinite(record.usageCount) && record.usageCount >= 0
+    ? Math.floor(record.usageCount)
+    : undefined
   return {
     id: record.id,
     inviteId: record.inviteId,
@@ -173,6 +217,10 @@ function readStoredDevice(value: unknown): StoredDevice | undefined {
     createdAt: record.createdAt,
     expiresAt: record.expiresAt,
     tokenHash: record.tokenHash,
+    ...dailyQuota > 0 ? { dailyQuota } : {},
+    ...models === undefined ? {} : { models },
+    ...usageDay === undefined ? {} : { usageDay },
+    ...usageCount === undefined ? {} : { usageCount },
     ...typeof record.lastSeenAt === 'number' ? { lastSeenAt: record.lastSeenAt } : {},
     ...typeof record.revokedAt === 'number' ? { revokedAt: record.revokedAt } : {},
   }
@@ -269,6 +317,8 @@ export async function createRemoteInvite(
   const scope: RemoteInviteScope = isScope(input.scope) ? input.scope : 'read-only'
   const ttlHours = clampInteger(input.ttlHours, REMOTE_INVITE_TTL_HOURS.default, REMOTE_INVITE_TTL_HOURS.min, REMOTE_INVITE_TTL_HOURS.max)
   const maxUses = clampInteger(input.maxUses, REMOTE_INVITE_MAX_USES.default, REMOTE_INVITE_MAX_USES.min, REMOTE_INVITE_MAX_USES.max)
+  const dailyQuota = clampInteger(input.dailyQuota, REMOTE_INVITE_DAILY_QUOTA.default, REMOTE_INVITE_DAILY_QUOTA.min, REMOTE_INVITE_DAILY_QUOTA.max)
+  const models = normalizeModels(input.models)
   const code = createInviteCode()
   const invite: StoredInvite = {
     id: randomUUID(),
@@ -279,6 +329,8 @@ export async function createRemoteInvite(
     maxUses,
     uses: 0,
     codeHash: sha256(normalizeInviteCode(code)),
+    ...dailyQuota > 0 ? { dailyQuota } : {},
+    ...models === undefined ? {} : { models },
   }
   return await mutate(async () => {
     const store = await readStore(root)
@@ -367,6 +419,8 @@ export async function redeemRemoteInvite(
       createdAt: now,
       expiresAt: invite.expiresAt,
       tokenHash: sha256(token),
+      ...invite.dailyQuota === undefined ? {} : { dailyQuota: invite.dailyQuota },
+      ...invite.models === undefined ? {} : { models: [...invite.models] },
     }
     invite.uses += 1
     store.devices = [device, ...store.devices].slice(0, REMOTE_DEVICE_LIMIT)
@@ -404,6 +458,54 @@ export async function verifyRemoteDevice(
     }).catch(() => undefined)
   }
   return { device: deviceView(device), invite: inviteView(invite) }
+}
+
+/**
+ * Atomically reserve one generation against a device's UTC-day quota.
+ * Unlimited devices still record usage so the owner can inspect activity.
+ */
+export async function reserveRemoteDeviceQuota(
+  deviceId: string,
+  root = imageDataRoot(),
+  now = Date.now(),
+): Promise<{ allowed: boolean; limit: number; used: number; remaining?: number }> {
+  return await mutate(async () => {
+    const store = await readStore(root)
+    const device = store.devices.find(item => item.id === deviceId)
+    if (device === undefined || !deviceActive(device, now)) {
+      throw new RemoteInviteError('invite-unauthorized', '请先输入有效邀请码')
+    }
+    const day = remoteInviteDayKey(now)
+    const used = device.usageDay === day ? device.usageCount ?? 0 : 0
+    const limit = device.dailyQuota ?? 0
+    if (limit > 0 && used >= limit) {
+      return { allowed: false, limit, used, remaining: 0 }
+    }
+    device.usageDay = day
+    device.usageCount = used + 1
+    await writeStore(root, store)
+    return {
+      allowed: true,
+      limit,
+      used: used + 1,
+      ...limit > 0 ? { remaining: Math.max(0, limit - (used + 1)) } : {},
+    }
+  })
+}
+
+/** Return one reserved generation after the upstream request failed. */
+export async function refundRemoteDeviceQuota(
+  deviceId: string,
+  root = imageDataRoot(),
+  now = Date.now(),
+): Promise<void> {
+  await mutate(async () => {
+    const store = await readStore(root)
+    const device = store.devices.find(item => item.id === deviceId)
+    if (device === undefined || device.usageDay !== remoteInviteDayKey(now)) return
+    device.usageCount = Math.max(0, (device.usageCount ?? 0) - 1)
+    await writeStore(root, store)
+  })
 }
 
 export function inviteIsActive(invite: RemoteInviteRecord, now = Date.now()): boolean {

@@ -11,6 +11,9 @@ import {
   listRemoteInvites,
   normalizeInviteCode,
   redeemRemoteInvite,
+  refundRemoteDeviceQuota,
+  remoteInviteDayKey,
+  reserveRemoteDeviceQuota,
   revokeRemoteDevice,
   revokeRemoteInvite,
   verifyRemoteDevice,
@@ -86,4 +89,50 @@ test('corrupt or missing store reads as empty and the cookie constant is stable'
   await fs.writeFile(path.join(root, 'remote-invites.json'), '{broken', 'utf8')
   assert.deepEqual(await listRemoteInvites(root), { trustedHost: false, invites: [], devices: [], audit: [] })
   assert.equal(REMOTE_INVITE_COOKIE, 'dsh_imagegen_invite')
+})
+
+test('daily quota and model allow-list are inherited, reserved, refunded, and reset by UTC day', async () => {
+  const root = await tempRoot()
+  const now = Date.UTC(2026, 0, 15, 10, 0, 0)
+  const created = await createRemoteInvite({
+    name: '限量设备', scope: 'generate', ttlHours: 48, maxUses: 1,
+    dailyQuota: 2, models: ['model-a', 'model-b', 'model-a'],
+  }, root, now)
+  assert.equal(created.invite.dailyQuota, 2)
+  assert.deepEqual(created.invite.models, ['model-a', 'model-b'])
+
+  const redeemed = await redeemRemoteInvite(created.code, '限量终端', root, now + 1000)
+  assert.equal(redeemed.device.dailyQuota, 2)
+  assert.deepEqual(redeemed.device.models, ['model-a', 'model-b'])
+  assert.equal(remoteInviteDayKey(now), '2026-01-15')
+
+  const first = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 2000)
+  assert.deepEqual(first, { allowed: true, limit: 2, used: 1, remaining: 1 })
+  const second = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 3000)
+  assert.deepEqual(second, { allowed: true, limit: 2, used: 2, remaining: 0 })
+  const blocked = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 4000)
+  assert.equal(blocked.allowed, false)
+  assert.equal(blocked.used, 2)
+
+  await refundRemoteDeviceQuota(redeemed.device.id, root, now + 5000)
+  const refunded = await reserveRemoteDeviceQuota(redeemed.device.id, root, now + 6000)
+  assert.equal(refunded.allowed, true)
+  assert.equal(refunded.used, 2)
+
+  const nextDay = now + 24 * 60 * 60 * 1000
+  const reset = await reserveRemoteDeviceQuota(redeemed.device.id, root, nextDay)
+  assert.deepEqual(reset, { allowed: true, limit: 2, used: 1, remaining: 1 })
+
+  const listed = await listRemoteInvites(root)
+  assert.equal(listed.invites[0].dailyQuota, 2)
+  assert.deepEqual(listed.devices[0].models, ['model-a', 'model-b'])
+
+  const unlimited = await createRemoteInvite({ name: '不限', scope: 'generate', ttlHours: 1, maxUses: 1 }, root, now)
+  assert.equal(unlimited.invite.dailyQuota, undefined)
+  assert.equal(unlimited.invite.models, undefined)
+  const unlimitedDevice = await redeemRemoteInvite(unlimited.code, '不限设备', root, now + 10)
+  const free = await reserveRemoteDeviceQuota(unlimitedDevice.device.id, root, now + 20)
+  assert.equal(free.allowed, true)
+  assert.equal(free.limit, 0)
+  assert.equal('remaining' in free, false)
 })

@@ -57,6 +57,10 @@ export interface RemoteInviteRecord {
   expiresAt: number
   maxUses: number
   uses: number
+  /** Per-device UTC-day generation limit; omitted or 0 means unlimited. */
+  dailyQuota?: number
+  /** Allowed model aliases; omitted or empty means every portal model. */
+  models?: string[]
   revokedAt?: number
 }
 
@@ -67,6 +71,12 @@ export interface RemoteDeviceRecord {
   scope: RemoteInviteScope
   createdAt: number
   expiresAt: number
+  /** Copied from the invite at redemption time. */
+  dailyQuota?: number
+  models?: string[]
+  /** UTC calendar day key (YYYY-MM-DD) of usageCount. */
+  usageDay?: string
+  usageCount?: number
   lastSeenAt?: number
   revokedAt?: number
 }
@@ -100,6 +110,8 @@ export interface RemoteInviteCreateInput {
   scope?: RemoteInviteScope
   ttlHours?: number
   maxUses?: number
+  dailyQuota?: number
+  models?: string[]
 }
 
 export interface RemoteInviteCreateResult {
@@ -136,6 +148,10 @@ export interface InvitePortalSession {
     name: string
     scope: RemoteInviteScope
     expiresAt: number
+    dailyQuota?: number
+    models?: string[]
+    /** Remaining generations for the current UTC day; omitted when unlimited. */
+    remainingToday?: number
   }
   gallery: InvitePortalGalleryEntry[]
   models: string[]
