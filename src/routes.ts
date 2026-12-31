@@ -70,6 +70,8 @@ import {
 } from './remote-invites.ts'
 import type { GatewayKeyRecord, InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteDeviceUpdateInput, RemoteInviteOverview } from './protocol.ts'
 import { API_GATEWAY_API } from './protocol.ts'
+import { PLUGIN_VERSION } from './protocol.ts'
+import { handleMcpRequest } from './mcp-server.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
 import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
@@ -3715,6 +3717,40 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             : 'gateway-generation-failed'
           writeGatewayError(res, 502, 'server_error', message, code)
         }
+      },
+    },
+    {
+      kind: 'exact',
+      path: API_GATEWAY_API.mcp,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          res.setHeader('Allow', 'POST')
+          writeJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Method not allowed: use POST for MCP JSON-RPC' } })
+          return
+        }
+        if (await requireGatewayKey(req, res) === undefined) return
+        const body = await readJsonBody(req, MAX_JSON_BODY_BYTES)
+        if (body === undefined) {
+          writeJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
+          return
+        }
+        const reply = await handleMcpRequest(body, {
+          version: PLUGIN_VERSION,
+          modelIds: () => gatewayModelList().map(model => model.id),
+          generate: async request => {
+            const resolved = resolveChannelRequest(request)
+            if (!resolved.ok) throw new Error(resolved.message)
+            const result = await runtime.run(resolved.request)
+            return { images: result.images, model: resolved.request.model }
+          },
+        })
+        if (reply.status === 202) {
+          res.writeHead(202, { 'content-type': 'application/json; charset=utf-8' })
+          res.end()
+          return
+        }
+        writeJson(res, reply.status, reply.body ?? {})
       },
     },
   ]

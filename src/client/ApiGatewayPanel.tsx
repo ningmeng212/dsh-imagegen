@@ -92,6 +92,7 @@ export function ApiGatewayPanel({ api }: ApiGatewayPanelProps) {
   }
 
   const baseUrl = typeof window === 'undefined' ? '' : `${window.location.origin}/api/dsh-imagegen/gateway/v1`
+  const mcpUrl = typeof window === 'undefined' ? '' : `${window.location.origin}/api/dsh-imagegen/gateway/mcp`
   const keys = overview?.keys ?? []
 
   return (
@@ -111,6 +112,7 @@ export function ApiGatewayPanel({ api }: ApiGatewayPanelProps) {
           <div><dt>{t('gateway.baseUrl')}</dt><dd><code>{baseUrl}</code></dd></div>
           <div><dt>{t('gateway.endpointModels')}</dt><dd><code>GET {baseUrl}/models</code></dd></div>
           <div><dt>{t('gateway.endpointImages')}</dt><dd><code>POST {baseUrl}/images/generations</code></dd></div>
+          <div><dt>{t('gateway.endpointMcp')}</dt><dd><code>POST {mcpUrl}</code></dd></div>
         </dl>
       ) : null}
       <div className={css.createRow}>

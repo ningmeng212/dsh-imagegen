@@ -136,3 +136,49 @@ test('API gateway allows trusted-host clients but never key-less access', async 
   })
   assert.equal(external.status, 403)
 })
+
+test('MCP endpoint supports initialize, tools/list, and tools/call with the same key', async () => {
+  let captured
+  const runtime = {
+    run: async request => {
+      captured = request
+      return { model: 'test-model', images: [{ b64: 'BBBB', mime: 'image/png' }] }
+    },
+    queue: { setConcurrency() {} },
+  }
+  const routes = fixture({ runtime })
+  const created = await invoke(routeOf(routes, API_GATEWAY_API.keyCreate), { body: {}, ...owner })
+  const auth = { authorization: `Bearer ${created.body.key}`, accept: 'application/json, text/event-stream' }
+  const mcp = routeOf(routes, API_GATEWAY_API.mcp)
+
+  const init = await invoke(mcp, {
+    body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    headers: auth, ...owner,
+  })
+  assert.equal(init.status, 200)
+  assert.equal(init.body.result.protocolVersion, '2025-03-26')
+  assert.equal(init.body.result.capabilities.tools.listChanged, false)
+
+  const tools = await invoke(mcp, { body: { jsonrpc: '2.0', id: 2, method: 'tools/list' }, headers: auth, ...owner })
+  assert.deepEqual(tools.body.result.tools.map(tool => tool.name), ['generate_image', 'list_models'])
+
+  const call = await invoke(mcp, {
+    body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'generate_image', arguments: { prompt: 'a cat', model: 'test-model', size: '1024x1024' } } },
+    headers: auth, ...owner,
+  })
+  assert.equal(call.status, 200)
+  assert.equal(captured.model, 'test-model')
+  assert.equal(captured.size, '1:1')
+  assert.equal(call.body.result.content[0].type, 'text')
+  assert.deepEqual(call.body.result.content[1], { type: 'image', data: 'BBBB', mimeType: 'image/png' })
+
+  const notification = await invoke(mcp, {
+    body: { jsonrpc: '2.0', method: 'notifications/initialized' }, headers: auth, ...owner,
+  })
+  assert.equal(notification.status, 202)
+
+  const noAuth = await invoke(mcp, { body: { jsonrpc: '2.0', id: 4, method: 'ping' }, ...owner })
+  assert.equal(noAuth.status, 401)
+  const wrongMethod = await invoke(mcp, { method: 'GET', headers: auth, ...owner })
+  assert.equal(wrongMethod.status, 405)
+})
