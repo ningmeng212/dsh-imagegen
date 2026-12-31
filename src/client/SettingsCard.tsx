@@ -43,6 +43,7 @@ import { LegacyImportPanel } from './LegacyImportPanel.tsx'
 import { BrandKitPanel } from './BrandKitPanel.tsx'
 import { ShareBundlePanel } from './ShareBundlePanel.tsx'
 import { RemoteInvitePanel } from './RemoteInvitePanel.tsx'
+import { ApiGatewayPanel } from './ApiGatewayPanel.tsx'
 import { dockCommitBar } from './commit-bar.ts'
 import css from './settings-card.module.css'
 
@@ -1641,6 +1642,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
       <BrandKitPanel />
       <ShareBundlePanel api={storageUsageApi} />
       <RemoteInvitePanel api={storageUsageApi} />
+      <ApiGatewayPanel api={storageUsageApi} />
       </SettingsGroup>
       <div className={css.footer} ref={commitBarRef}>
         <span className={css.footerStatus} data-state={state.dirty ? 'dirty' : 'saved'} role="status">

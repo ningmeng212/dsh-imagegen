@@ -45,6 +45,20 @@ export const REMOTE_INVITE_API = {
   signout: '/api/dsh-imagegen/invite/signout',
 } as const
 
+/**
+ * External API gateway: owner key management plus OpenAI-compatible model and
+ * image routes. The external routes authenticate with a Bearer API key rather
+ * than the host browser session.
+ */
+export const API_GATEWAY_API = {
+  keys: '/api/dsh-imagegen/gateway/keys',
+  keyCreate: '/api/dsh-imagegen/gateway/keys/create',
+  keyRevoke: '/api/dsh-imagegen/gateway/keys/revoke',
+  models: '/api/dsh-imagegen/gateway/v1/models',
+  images: '/api/dsh-imagegen/gateway/v1/images/generations',
+  mcp: '/api/dsh-imagegen/gateway/mcp',
+} as const
+
 /** Fine-grained guest capability:
  *  - `read-only`: view the gallery and download single images.
  *  - `generate`: read-only plus create images in the guest portal.
@@ -186,6 +200,36 @@ export interface InvitePortalSession {
   models: string[]
   sizes: string[]
   qualities: string[]
+}
+
+/** One named API gateway key (the secret is returned only when created). */
+export interface GatewayKeyRecord {
+  id: string
+  name: string
+  /** Display-only leading fragment, e.g. `dshimg_abcd1234`. */
+  prefix: string
+  createdAt: number
+  revokedAt?: number
+}
+
+export interface GatewayKeyOverview {
+  keys: GatewayKeyRecord[]
+  /** Whether the profile currently opts into trusted-host remote access. */
+  trustedHost: boolean
+}
+
+export interface GatewayKeyCreateInput {
+  name?: string
+}
+
+export interface GatewayKeyCreateResult {
+  key: string
+  record: GatewayKeyRecord
+  overview: GatewayKeyOverview
+}
+
+export interface GatewayKeyRevokeInput {
+  id?: string
 }
 
 /** Official/subscription-backed image providers. */

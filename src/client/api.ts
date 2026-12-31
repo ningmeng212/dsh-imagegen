@@ -8,6 +8,8 @@ import { SHARE_API } from '../protocol.ts'
 import { STORAGE_AUDIT_API, STORAGE_CLEAN_API, type StorageAudit, type StorageCleanAction, type StorageCleanResult } from '../protocol.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement, RemoteInviteCreateInput, RemoteInviteCreateResult, RemoteInviteDeviceUpdateInput, RemoteInviteOverview, RemoteInviteRevokeInput } from '../protocol.ts'
 import { REMOTE_INVITE_API } from '../protocol.ts'
+import { API_GATEWAY_API } from '../protocol.ts'
+import type { GatewayKeyCreateInput, GatewayKeyCreateResult, GatewayKeyOverview } from '../protocol.ts'
 import type { GenerationQueueState } from '../protocol.ts'
 import { activeImageGenLanguage } from './helpers.ts'
 
@@ -840,5 +842,34 @@ export class ImageGenApi {
     })
     const body = await readEnvelope<{ ok: true; overview: RemoteInviteOverview }>(response)
     return body.overview
+  }
+
+  /** List API gateway keys (owner only; secrets are never returned). */
+  async gatewayKeys(): Promise<GatewayKeyOverview> {
+    const response = await fetch(API_GATEWAY_API.keys, { method: 'POST' })
+    const body = await readEnvelope<{ ok: true } & GatewayKeyOverview>(response)
+    return { keys: body.keys, trustedHost: body.trustedHost }
+  }
+
+  /** Create one API gateway key; the raw secret is only returned by this call. */
+  async gatewayKeyCreate(input: GatewayKeyCreateInput): Promise<GatewayKeyCreateResult> {
+    const response = await fetch(API_GATEWAY_API.keyCreate, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    const body = await readEnvelope<{ ok: true } & GatewayKeyCreateResult>(response)
+    return { key: body.key, record: body.record, overview: body.overview }
+  }
+
+  /** Revoke one API gateway key. */
+  async gatewayKeyRevoke(id: string): Promise<GatewayKeyOverview> {
+    const response = await fetch(API_GATEWAY_API.keyRevoke, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+    const body = await readEnvelope<{ ok: true } & GatewayKeyOverview>(response)
+    return { keys: body.keys, trustedHost: body.trustedHost }
   }
 }

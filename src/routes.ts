@@ -53,6 +53,7 @@ import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, UP
 import { IMAGE_PRESETS } from './presets.ts'
 import { invitePortalHtml } from './invite-portal.ts'
 import { createZipStore } from './zip-store.ts'
+import { createGatewayKey, GatewayError, gatewayImageResponse, gatewayModelsResponse, gatewayTokenFromAuthorization, listGatewayKeys, parseGatewayImageRequest, revokeGatewayKey, verifyGatewayKey } from './api-gateway.ts'
 import {
   REMOTE_INVITE_COOKIE,
   RemoteInviteError,
@@ -67,7 +68,8 @@ import {
   updateRemoteDevice,
   verifyRemoteDevice,
 } from './remote-invites.ts'
-import type { InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteDeviceUpdateInput, RemoteInviteOverview } from './protocol.ts'
+import type { GatewayKeyRecord, InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteDeviceUpdateInput, RemoteInviteOverview } from './protocol.ts'
+import { API_GATEWAY_API } from './protocol.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
 import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
@@ -887,6 +889,54 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       return undefined
     }
     return guest
+  }
+  // ------------------------------------------------- API gateway auth
+  // External API clients have no DSH browser session; they authenticate with
+  // a gateway Bearer key. Non-loopback requests additionally require the
+  // profile-level trusted-host opt-in, just like invite guests.
+  const gatewayAccessAllowed = (req: IncomingMessage): boolean => {
+    const site = req.headers['sec-fetch-site']
+    if ((Array.isArray(site) ? site : [site]).some(value => value?.trim().toLowerCase() === 'cross-site')) return false
+    const host = req.headers.host
+    const origin = req.headers.origin
+    if (typeof host === 'string' && typeof origin === 'string') {
+      try {
+        if (new URL(origin).host !== new URL(`http://${host}`).host) return false
+      } catch {
+        return false
+      }
+    }
+    return isLoopbackRequest(req) || remoteAccess() === 'trusted-host'
+  }
+  const writeGatewayError = (res: ServerResponse, status: number, type: string, message: string, code?: string): void => {
+    writeJson(res, status, { error: { message, type, ...code === undefined ? {} : { code } } })
+  }
+  const requireGatewayKey = async (req: IncomingMessage, res: ServerResponse): Promise<GatewayKeyRecord | undefined> => {
+    if (!gatewayAccessAllowed(req)) {
+      writeGatewayError(res, 403, 'permission_error', 'remote access is not enabled: set remoteAccess to trusted-host in the profile')
+      return undefined
+    }
+    const token = gatewayTokenFromAuthorization(req.headers.authorization)
+    const key = token === undefined ? undefined : await verifyGatewayKey(token)
+    if (key === undefined) {
+      writeGatewayError(res, 401, 'authentication_error', 'invalid or missing API key')
+      return undefined
+    }
+    return key
+  }
+  const gatewayOverview = async (): Promise<{ keys: GatewayKeyRecord[]; trustedHost: boolean }> =>
+    await listGatewayKeys(imageDataRoot(), remoteAccess() === 'trusted-host')
+  const gatewayModelList = (): Array<{ id: string; owned_by?: string }> => {
+    const seen = new Set<string>()
+    const models: Array<{ id: string; owned_by?: string }> = []
+    for (const channel of channelViewOf().channels) {
+      for (const model of channel.models) {
+        if (model.alias === '' || seen.has(model.alias)) continue
+        seen.add(model.alias)
+        models.push({ id: model.alias, owned_by: channel.name })
+      }
+    }
+    return models
   }
   const allowedPortalSizes = ['auto', '1:1', '3:4', '4:3', '9:16', '2:3', '3:2', '16:9', '21:9'] as const
   const allowedPortalQualities = ['auto', '1k', '2k', '4k'] as const
@@ -3580,6 +3630,91 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         res.setHeader('Set-Cookie', clearInviteCookie(req))
         writeJson(res, 200, { ok: true })
+      },
+    },
+    // ------------------------------------------------ external API gateway
+    {
+      kind: 'exact',
+      path: API_GATEWAY_API.keys,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        writeJson(res, 200, { ok: true, ...await gatewayOverview() })
+      },
+    },
+    {
+      kind: 'exact',
+      path: API_GATEWAY_API.keyCreate,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        try {
+          const created = await createGatewayKey({ ...typeof body?.name === 'string' ? { name: body.name } : {} }, imageDataRoot())
+          writeJson(res, 200, { ok: true, key: created.key, record: created.record, overview: await gatewayOverview() })
+        } catch (error) {
+          writeJson(res, 200, {
+            ok: false,
+            code: error instanceof GatewayError ? error.code : 'gateway-key-failed',
+            message: messageOf(error),
+          })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: API_GATEWAY_API.keyRevoke,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const id = typeof body?.id === 'string' ? body.id.trim() : ''
+        if (id === '') { writeJson(res, 200, { ok: false, code: 'bad-request', message: 'id is required' }); return }
+        try {
+          await revokeGatewayKey(id, imageDataRoot())
+          writeJson(res, 200, { ok: true, ...await gatewayOverview() })
+        } catch (error) {
+          writeJson(res, 200, {
+            ok: false,
+            code: error instanceof GatewayError ? error.code : 'gateway-key-failed',
+            message: messageOf(error),
+          })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: API_GATEWAY_API.models,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
+        if (await requireGatewayKey(req, res) === undefined) return
+        writeJson(res, 200, gatewayModelsResponse(gatewayModelList()))
+      },
+    },
+    {
+      kind: 'exact',
+      path: API_GATEWAY_API.images,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
+        if (await requireGatewayKey(req, res) === undefined) return
+        const body = await readJsonBody(req, MAX_JSON_BODY_BYTES)
+        if (body === undefined) { writeGatewayError(res, 400, 'invalid_request_error', 'invalid JSON body'); return }
+        const parsed = parseGatewayImageRequest(body)
+        if (!parsed.ok) { writeGatewayError(res, 400, 'invalid_request_error', parsed.message, parsed.code); return }
+        const resolved = resolveChannelRequest(parsed.request)
+        if (!resolved.ok) {
+          writeGatewayError(res, resolved.code === 'no-channels' ? 503 : 400, resolved.code === 'no-channels' ? 'server_error' : 'invalid_request_error', resolved.message, resolved.code)
+          return
+        }
+        try {
+          const result = await runtime.run(resolved.request)
+          writeJson(res, 200, gatewayImageResponse(result))
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          const code = error instanceof Error && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+            ? (error as { code: string }).code
+            : 'gateway-generation-failed'
+          writeGatewayError(res, 502, 'server_error', message, code)
+        }
       },
     },
   ]
