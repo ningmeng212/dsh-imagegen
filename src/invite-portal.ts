@@ -12,6 +12,10 @@ const PORTAL_PATHS = {
   redeem: REMOTE_INVITE_API.redeem,
   session: REMOTE_INVITE_API.session,
   generate: REMOTE_INVITE_API.generate,
+  galleryZip: REMOTE_INVITE_API.galleryZip,
+  manage: REMOTE_INVITE_API.manage,
+  manageCreate: REMOTE_INVITE_API.manageCreate,
+  manageRevoke: REMOTE_INVITE_API.manageRevoke,
   signout: REMOTE_INVITE_API.signout,
 }
 
@@ -53,6 +57,12 @@ button:disabled { opacity:.55; cursor:default; }
 .item .sub { color:var(--muted); font-size:11px; margin-top:2px; }
 .item a { color:var(--accent); font-size:12px; text-decoration:none; }
 .results { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; margin-top:12px; }
+.list { display:flex; flex-direction:column; gap:8px; margin-top:10px; }
+.list-item { display:flex; gap:10px; justify-content:space-between; align-items:center; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+.list-item .meta { color:var(--muted); font-size:12px; }
+.list-item button { padding:5px 9px; font-size:12px; }
+.audit { margin:10px 0 0; padding:10px; border:1px solid var(--line); border-radius:8px; background:#0d1117; color:var(--muted); font-size:12px; max-height:150px; overflow:auto; white-space:pre-wrap; }
+.code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:16px; letter-spacing:1px; color:var(--ok); user-select:all; }
 .hidden { display:none !important; }
 .spinner { display:inline-block; width:14px; height:14px; border:2px solid #ffffff55; border-top-color:#fff; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; }
 @keyframes spin { to { transform:rotate(360deg); } }
@@ -112,9 +122,38 @@ button:disabled { opacity:.55; cursor:default; }
     </section>
 
     <section class="card">
-      <h2>画廊</h2>
+      <div class="top">
+        <h2>画廊</h2>
+        <a id="zip-link" class="hidden" href="${REMOTE_INVITE_API.galleryZip}" download>下载全部（ZIP）</a>
+      </div>
       <div id="gallery" class="gallery"></div>
       <p id="gallery-empty" class="muted hidden">画廊里还没有图片。</p>
+    </section>
+
+    <section id="manage-card" class="card hidden">
+      <h2>邀请管理</h2>
+      <p class="notice">管理权限可创建、撤销邀请与设备。请勿把管理邀请码转发给他人。</p>
+      <form id="manage-create-form">
+        <div class="row">
+          <div class="field"><label for="manage-name">备注</label><input id="manage-name" maxlength="40" placeholder="例如：设计组"></div>
+          <div class="field"><label for="manage-scope">权限</label><select id="manage-scope">
+            <option value="read-only">只读浏览</option>
+            <option value="generate">浏览与生成</option>
+            <option value="manage">管理邀请</option>
+          </select></div>
+          <div class="field" style="max-width:120px"><label for="manage-ttl">有效小时</label><input id="manage-ttl" type="number" min="1" max="720" value="24"></div>
+          <div class="field" style="max-width:120px"><label for="manage-uses">可用次数</label><input id="manage-uses" type="number" min="1" max="20" value="1"></div>
+          <button id="manage-create-button" type="submit">生成邀请码</button>
+        </div>
+      </form>
+      <p id="manage-error" class="error"></p>
+      <p class="notice">新邀请码：<span id="manage-code" class="code"></span></p>
+      <h2 style="margin-top:14px">邀请码</h2>
+      <div id="manage-invites" class="list"></div>
+      <h2 style="margin-top:14px">设备</h2>
+      <div id="manage-devices" class="list"></div>
+      <h2 style="margin-top:14px">最近会话审计</h2>
+      <pre id="manage-audit" class="audit"></pre>
     </section>
   </section>
 </main>
@@ -143,6 +182,17 @@ button:disabled { opacity:.55; cursor:default; }
   }
   function formatTime(ms) {
     try { return new Date(ms).toLocaleString(); } catch (_) { return String(ms); }
+  }
+  function scopeLabel(scope) {
+    return scope === 'manage' ? '管理' : scope === 'generate' ? '浏览与生成' : '只读浏览';
+  }
+  function auditLabel(action) {
+    if (action === 'invite-created') return '创建邀请';
+    if (action === 'invite-redeemed') return '兑换邀请';
+    if (action === 'invite-revoked') return '撤销邀请';
+    if (action === 'device-revoked') return '撤销设备';
+    if (action === 'device-denied') return '拒绝设备';
+    return action;
   }
   function fillSelect(select, values, selected) {
     select.replaceChildren();
@@ -194,10 +244,10 @@ button:disabled { opacity:.55; cursor:default; }
       var session = await request(API.session);
       state.session = session;
       setText($('device-title'), '你好，' + session.device.name);
-      setText($('device-meta'), '权限：' + (session.device.scope === 'generate' ? '浏览与生成' : '只读浏览') + ' · 有效期至 ' + formatTime(session.device.expiresAt));
-      setText($('scope-badge'), session.device.scope === 'generate' ? '可生成' : '只读');
+      setText($('device-meta'), '权限：' + scopeLabel(session.device.scope) + ' · 有效期至 ' + formatTime(session.device.expiresAt));
+      setText($('scope-badge'), scopeLabel(session.device.scope));
       showSession();
-      var canGenerate = session.device.scope === 'generate';
+      var canGenerate = session.device.scope === 'generate' || session.device.scope === 'manage';
       show($('generate-card'), canGenerate);
       if (canGenerate) {
         fillSelect($('model'), session.models, session.models[0]);
@@ -205,9 +255,57 @@ button:disabled { opacity:.55; cursor:default; }
         fillSelect($('quality'), session.qualities, 'auto');
       }
       renderGallery(session.gallery || []);
+      var hasImages = (session.gallery || []).some(function (entry) { return (entry.images || []).length > 0; });
+      show($('zip-link'), hasImages);
+      var canManage = session.device.scope === 'manage';
+      show($('manage-card'), canManage);
+      if (canManage) await loadManage();
       show($('login-error'), false);
     } catch (error) {
       if (!/邀请码/.test(error.message || '')) setText($('login-error'), error.message || String(error));
+    }
+  }
+  function renderManageList(container, records, kind) {
+    container.replaceChildren();
+    if (records.length === 0) {
+      var empty = document.createElement('p'); empty.className = 'muted'; setText(empty, '暂无记录'); container.appendChild(empty); return;
+    }
+    records.forEach(function (record) {
+      var item = document.createElement('div'); item.className = 'list-item';
+      var info = document.createElement('div');
+      var title = document.createElement('div'); setText(title, record.name || '未命名');
+      var meta = document.createElement('div'); meta.className = 'meta';
+      if (kind === 'invite') {
+        setText(meta, scopeLabel(record.scope) + ' · ' + record.uses + '/' + record.maxUses + ' 次 · 有效至 ' + formatTime(record.expiresAt) + (record.revokedAt ? ' · 已撤销' : ''));
+      } else {
+        setText(meta, scopeLabel(record.scope) + ' · 最近活动 ' + formatTime(record.lastSeenAt || record.createdAt) + (record.revokedAt ? ' · 已撤销' : ''));
+      }
+      info.append(title, meta);
+      var button = document.createElement('button');
+      button.type = 'button'; button.className = 'secondary';
+      setText(button, record.revokedAt ? '已撤销' : '撤销');
+      button.disabled = Boolean(record.revokedAt);
+      if (!record.revokedAt) {
+        button.dataset[kind === 'invite' ? 'revokeInvite' : 'revokeDevice'] = record.id;
+      }
+      item.append(info, button);
+      container.appendChild(item);
+    });
+  }
+  async function loadManage() {
+    try {
+      var overview = await request(API.manage);
+      renderManageList($('manage-invites'), overview.invites || [], 'invite');
+      renderManageList($('manage-devices'), overview.devices || [], 'device');
+      var audit = $('manage-audit');
+      var lines = (overview.audit || []).map(function (event) {
+        var target = event.name || '';
+        if (event.actor && event.actor !== event.name) target += ' · ' + event.actor;
+        return '[' + formatTime(event.at) + '] ' + auditLabel(event.action) + (target ? ' · ' + target : '');
+      });
+      setText(audit, lines.length ? lines.join('\\n') : '暂无审计记录');
+    } catch (error) {
+      setText($('manage-error'), error.message || String(error));
     }
   }
   $('redeem-form').addEventListener('submit', async function (event) {
@@ -259,6 +357,49 @@ button:disabled { opacity:.55; cursor:default; }
   $('signout').addEventListener('click', async function () {
     try { await fetch(API.signout, { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
     showLogin();
+  });
+  $('manage-create-form').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var button = $('manage-create-button');
+    setText($('manage-error'), '');
+    button.disabled = true;
+    try {
+      var body = await request(API.manageCreate, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: $('manage-name').value,
+          scope: $('manage-scope').value,
+          ttlHours: Number($('manage-ttl').value),
+          maxUses: Number($('manage-uses').value)
+        })
+      });
+      setText($('manage-code'), body.code || '');
+      $('manage-name').value = '';
+      await loadManage();
+    } catch (error) {
+      setText($('manage-error'), error.message || String(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
+  document.addEventListener('click', async function (event) {
+    var target = event.target;
+    if (!target || !target.dataset) return;
+    var inviteId = target.dataset.revokeInvite;
+    var deviceId = target.dataset.revokeDevice;
+    if (!inviteId && !deviceId) return;
+    if (!window.confirm(inviteId ? '撤销这个邀请以及它签发的设备？' : '撤销这个设备？')) return;
+    target.disabled = true;
+    try {
+      await request(API.manageRevoke, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(inviteId ? { inviteId: inviteId } : { deviceId: deviceId })
+      });
+      await loadManage();
+    } catch (error) {
+      setText($('manage-error'), error.message || String(error));
+      target.disabled = false;
+    }
   });
   loadSession();
 })();

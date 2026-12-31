@@ -52,6 +52,7 @@ import { testStorage, type StorageSyncConfig } from './storage-sync.ts'
 import { checkForUpdate, CURRENT_VERSION, installUpdate, updateInstallTarget, UPDATES_DISABLED_MESSAGE, UPDATES_ENABLED, type UpdateHostContext } from './updater.ts'
 import { IMAGE_PRESETS } from './presets.ts'
 import { invitePortalHtml } from './invite-portal.ts'
+import { createZipStore } from './zip-store.ts'
 import {
   REMOTE_INVITE_COOKIE,
   RemoteInviteError,
@@ -3099,7 +3100,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         const body = await readJsonBody(req)
         const input: RemoteInviteCreateInput = {
           ...typeof body?.name === 'string' ? { name: body.name } : {},
-          ...body?.scope === 'read-only' || body?.scope === 'generate' ? { scope: body.scope } : {},
+          ...body?.scope === 'read-only' || body?.scope === 'generate' || body?.scope === 'manage' ? { scope: body.scope } : {},
           ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
           ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
         }
@@ -3215,7 +3216,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         const guest = await requireGuest(req, res)
         if (guest === undefined) return
-        if (guest.device.scope !== 'generate') {
+        if (guest.device.scope !== 'generate' && guest.device.scope !== 'manage') {
           writeInviteError(res, 403, 'invite-read-only', '当前邀请只允许浏览，不能生成图片')
           return
         }
@@ -3270,6 +3271,123 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           })
         } catch (error) {
           writeInviteError(res, 500, 'generate-failed', messageOf(error))
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.galleryZip,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        const portal = await portalGallery()
+        const files: { name: string; data: Uint8Array }[] = []
+        for (const entry of portal.entries) {
+          for (const image of entry.images) {
+            const file = imageFileFrom(image.url, REMOTE_INVITE_API.image)
+            if (file === undefined) continue
+            const found = await gallery.readImage(file).catch(() => undefined)
+            if (found === undefined) continue
+            const extension = image.mime === 'image/jpeg' ? 'jpg' : image.mime.split('/')[1] || 'png'
+            files.push({ name: `${entry.id}-${image.index + 1}.${extension}`, data: found.data })
+          }
+        }
+        if (files.length === 0) {
+          writeInviteError(res, 404, 'gallery-empty', '画廊里还没有可下载的图片')
+          return
+        }
+        const zip = createZipStore(files)
+        res.writeHead(200, {
+          'content-type': 'application/zip',
+          'content-length': zip.length,
+          'content-disposition': `attachment; filename="dsh-imagegen-gallery-${Date.now()}.zip"`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        })
+        res.end(Buffer.from(zip))
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.manage,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        if (guest.device.scope !== 'manage') {
+          writeInviteError(res, 403, 'invite-no-manage', '当前邀请没有管理权限')
+          return
+        }
+        writeJson(res, 200, { ok: true, ...await inviteOverview() })
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.manageCreate,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        if (guest.device.scope !== 'manage') {
+          writeInviteError(res, 403, 'invite-no-manage', '当前邀请没有管理权限')
+          return
+        }
+        const body = await readJsonBody(req)
+        const input: RemoteInviteCreateInput = {
+          ...typeof body?.name === 'string' ? { name: body.name } : {},
+          ...body?.scope === 'read-only' || body?.scope === 'generate' || body?.scope === 'manage' ? { scope: body.scope } : {},
+          ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
+          ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
+        }
+        try {
+          const created = await createRemoteInvite(input)
+          writeJson(res, 200, { ok: true, invite: created.invite, code: created.code, overview: { ...await inviteOverview(), invites: created.invites } })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof RemoteInviteError ? error.code : 'remote-invite-create-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: REMOTE_INVITE_API.manageRevoke,
+      auth: 'anonymous',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const guest = await requireGuest(req, res)
+        if (guest === undefined) return
+        if (guest.device.scope !== 'manage') {
+          writeInviteError(res, 403, 'invite-no-manage', '当前邀请没有管理权限')
+          return
+        }
+        const body = await readJsonBody(req)
+        const inviteId = typeof body?.inviteId === 'string' ? body.inviteId.trim() : ''
+        const deviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : ''
+        if (inviteId === '' && deviceId === '') {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'inviteId or deviceId is required' })
+          return
+        }
+        try {
+          if (inviteId !== '') await revokeRemoteInvite(inviteId)
+          else await revokeRemoteDevice(deviceId)
+          writeJson(res, 200, { ok: true, overview: await inviteOverview() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'remote-invite-revoke-failed', message: messageOf(error) })
         }
       },
     },

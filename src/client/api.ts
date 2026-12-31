@@ -806,7 +806,7 @@ export class ImageGenApi {
   async remoteInvites(): Promise<RemoteInviteOverview> {
     const response = await fetch(REMOTE_INVITE_API.overview, { method: 'GET', cache: 'no-store' })
     const body = await readEnvelope<{ ok: true } & RemoteInviteOverview>(response)
-    return { invites: body.invites, devices: body.devices, trustedHost: body.trustedHost }
+    return { invites: body.invites, devices: body.devices, trustedHost: body.trustedHost, audit: body.audit ?? [] }
   }
 
   /** Create one invite; the raw code is only returned by this call. */
