@@ -901,12 +901,20 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     const models = Array.isArray(rawModels)
       ? rawModels.filter((item): item is string => typeof item === 'string')
       : typeof rawModels === 'string' ? rawModels.split(/[,\n，]+/) : undefined
+    const rawSizes = body?.sizes
+    const sizes = (Array.isArray(rawSizes)
+      ? rawSizes.filter((item): item is string => typeof item === 'string')
+      : typeof rawSizes === 'string' ? rawSizes.split(/[,\n，]+/) : undefined)
+      ?.map(item => item.trim())
+      .filter(item => (allowedPortalSizes as readonly string[]).includes(item))
     return {
       ...typeof body?.name === 'string' ? { name: body.name } : {},
       ...body?.scope === 'read-only' || body?.scope === 'generate' || body?.scope === 'manage' ? { scope: body.scope } : {},
       ...typeof body?.ttlHours === 'number' ? { ttlHours: body.ttlHours } : {},
       ...typeof body?.maxUses === 'number' ? { maxUses: body.maxUses } : {},
       ...typeof body?.dailyQuota === 'number' ? { dailyQuota: body.dailyQuota } : {},
+      ...typeof body?.totalQuota === 'number' ? { totalQuota: body.totalQuota } : {},
+      ...sizes === undefined ? {} : { sizes },
       ...models === undefined ? {} : { models },
     }
   }
@@ -3208,9 +3216,14 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (guest === undefined) return
         const portal = await portalGallery()
         const usage = remoteDeviceDailyUsage(guest.device)
+        const totalLimit = guest.device.totalQuota ?? 0
+        const totalUsed = guest.device.usageTotal ?? 0
         const allowedModels = guest.device.models !== undefined && guest.device.models.length > 0
           ? portalModels().filter(model => guest.device.models!.includes(model))
           : portalModels()
+        const allowedSizes = guest.device.sizes !== undefined && guest.device.sizes.length > 0
+          ? allowedPortalSizes.filter(size => guest.device.sizes!.includes(size))
+          : [...allowedPortalSizes]
         writeJson(res, 200, {
           ok: true,
           device: {
@@ -3218,12 +3231,16 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             scope: guest.device.scope,
             expiresAt: guest.device.expiresAt,
             ...guest.device.dailyQuota === undefined ? {} : { dailyQuota: guest.device.dailyQuota },
+            ...guest.device.totalQuota === undefined ? {} : { totalQuota: guest.device.totalQuota },
+            ...guest.device.sizes === undefined ? {} : { sizes: guest.device.sizes },
             ...guest.device.models === undefined ? {} : { models: guest.device.models },
             ...usage.remaining === undefined ? {} : { remainingToday: usage.remaining },
+            ...totalLimit > 0 || totalUsed > 0 ? { usageTotal: totalUsed } : {},
+            ...totalLimit > 0 ? { remainingTotal: Math.max(0, totalLimit - totalUsed) } : {},
           },
           gallery: portal.entries,
           models: allowedModels,
-          sizes: [...allowedPortalSizes],
+          sizes: allowedSizes,
           qualities: [...allowedPortalQualities],
         })
       },
@@ -3262,6 +3279,10 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeInviteError(res, 403, 'model-not-allowed', '当前邀请不允许使用该模型')
           return
         }
+        if (guest.device.sizes !== undefined && guest.device.sizes.length > 0 && !guest.device.sizes.includes(size)) {
+          writeInviteError(res, 403, 'size-not-allowed', '当前邀请不允许使用该画幅')
+          return
+        }
         if (!(allowedPortalSizes as readonly string[]).includes(size) || !(allowedPortalQualities as readonly string[]).includes(quality) || !Number.isInteger(n) || n < 1 || n > 4) {
           writeInviteError(res, 400, 'params-invalid', '画幅、清晰度或数量参数无效')
           return
@@ -3286,7 +3307,11 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         const quota = await reserveRemoteDeviceQuota(guest.device.id)
         if (!quota.allowed) {
-          writeInviteError(res, 429, 'quota-exceeded', `今日生成额度已用完（${quota.limit} 次），请明天再试`)
+          if (quota.period === 'total') {
+            writeInviteError(res, 429, 'total-quota-exceeded', `总生成次数已用完（${quota.limit} 次）`)
+          } else {
+            writeInviteError(res, 429, 'quota-exceeded', `今日生成额度已用完（${quota.limit} 次），请明天再试`)
+          }
           return
         }
         try {
