@@ -2119,6 +2119,11 @@ export const zh = {
   'multiturn.roundLimit': '已达到 12 轮上限，请关闭后重新开始',
   'multiturn.noImage': '模型没有返回图片',
   'multiturn.downloadLatest': '下载最新图',
+  'multiturn.downloadZip': '下载轮次 ZIP',
+  'multiturn.branch': '分支',
+  'multiturn.branchHere': '从这轮继续',
+  'multiturn.branchHint': '点击旧轮次可回到该轮并开新分支',
+  'multiturn.zipFailed': '打包失败：{error}',
   'multiturn.requestNote': '每轮只把最新图片与本次指令发送给模型；轮次不会保存到本地。',
 } as const
 
@@ -4225,6 +4230,11 @@ export const en: Record<keyof typeof zh, string> = {
   'multiturn.roundLimit': 'The 12-turn limit is reached; close and start again',
   'multiturn.noImage': 'The model did not return an image',
   'multiturn.downloadLatest': 'Download latest',
+  'multiturn.downloadZip': 'Download turns ZIP',
+  'multiturn.branch': 'Branch',
+  'multiturn.branchHere': 'Continue from this turn',
+  'multiturn.branchHint': 'Select an earlier turn to branch from it',
+  'multiturn.zipFailed': 'Could not build ZIP: {error}',
   'multiturn.requestNote': 'Only the latest image and this instruction are sent to the model; turns are not saved locally.',
 }
 
@@ -6333,5 +6343,10 @@ export const ru: Record<keyof typeof zh, string> = {
   'multiturn.roundLimit': 'Достигнут лимит в 12 ходов; закройте окно и начните заново',
   'multiturn.noImage': 'Модель не вернула изображение',
   'multiturn.downloadLatest': 'Скачать последнее',
+  'multiturn.downloadZip': 'Скачать ходы ZIP',
+  'multiturn.branch': 'Ветка',
+  'multiturn.branchHere': 'Продолжить с этого хода',
+  'multiturn.branchHint': 'Нажмите на ранний ход, чтобы создать ветку',
+  'multiturn.zipFailed': 'Не удалось собрать ZIP: {error}',
   'multiturn.requestNote': 'В модель отправляются только последнее изображение и текущая инструкция; ходы не сохраняются локально.',
 }

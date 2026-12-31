@@ -4,12 +4,15 @@ import type { GeneratedImage } from '../protocol.ts'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
-import { downloadImage } from './result-board.ts'
+import { downloadBlob, downloadImage, imageExtension } from './result-board.ts'
+import { createZipStore } from '../zip-store.ts'
 import {
   MULTITURN_MAX_ROUNDS,
-  appendMultiTurnRound,
+  appendMultiTurnBranch,
   buildMultiTurnRequest,
   createMultiTurnRound,
+  multiTurnLeaves,
+  multiTurnPath,
   validateMultiTurnInstruction,
   type MultiTurnBase,
   type MultiTurnRound,
@@ -57,9 +60,11 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const heading = useId()
   const [rounds, setRounds] = useState<MultiTurnRound[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
   const [instruction, setInstruction] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [zipBusy, setZipBusy] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -75,9 +80,12 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
     setLoading(true)
     setError('')
     setRounds([])
+    setActiveId(null)
     void resolveSource(image, src).then(resolved => {
       if (cancelled) return
-      setRounds([createMultiTurnRound('', resolved.image)])
+      const initial = createMultiTurnRound('', resolved.image)
+      setRounds([initial])
+      setActiveId(initial.id)
     }).catch(caught => {
       if (!cancelled) setError(errorMessage(caught))
     }).finally(() => {
@@ -89,10 +97,12 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   useEffect(() => {
     const element = listRef.current
     if (element !== null) element.scrollTop = element.scrollHeight
-  }, [rounds])
+  }, [activeId, rounds])
 
-  const latest = rounds[rounds.length - 1]
-  const reachedLimit = rounds.length >= MULTITURN_MAX_ROUNDS
+  const path = multiTurnPath(rounds, activeId)
+  const leaves = multiTurnLeaves(rounds)
+  const latest = path[path.length - 1]
+  const reachedLimit = path.length >= MULTITURN_MAX_ROUNDS
 
   const send = async (): Promise<void> => {
     if (busy || loading || latest === undefined) return
@@ -111,13 +121,41 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
       const result = await api.generate(buildMultiTurnRequest(latest.image, instruction, base))
       const resultImage = result.images[0]
       if (resultImage === undefined) throw new Error(tt('multiturn.noImage'))
-      const round = createMultiTurnRound(instruction.trim(), resultImage)
-      setRounds(previous => appendMultiTurnRound(previous, round))
+      const round = createMultiTurnRound(instruction.trim(), resultImage, Date.now(), undefined, latest.id)
+      setRounds(previous => appendMultiTurnBranch(previous, round))
+      setActiveId(round.id)
       setInstruction('')
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const downloadZip = (): void => {
+    if (zipBusy || path.length === 0) return
+    setZipBusy(true)
+    try {
+      const files = path.flatMap((round, index) => {
+        if (round.image.b64 === '') return []
+        const binary = atob(round.image.b64)
+        const data = new Uint8Array(binary.length)
+        for (let cursor = 0; cursor < binary.length; cursor += 1) data[cursor] = binary.charCodeAt(cursor)
+        return [{
+          name: `turn-${String(index + 1).padStart(2, '0')}.${imageExtension(round.image.mime)}`,
+          data,
+        }]
+      })
+      if (files.length === 0) {
+        setError(tt('multiturn.noImage'))
+        return
+      }
+      const zip = createZipStore(files)
+      downloadBlob(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }), `dsh-imagegen-multiturn-${new Date().toISOString().slice(0, 10)}.zip`)
+    } catch (caught) {
+      setError(tt('multiturn.zipFailed', { error: errorMessage(caught) }))
+    } finally {
+      setZipBusy(false)
     }
   }
 
@@ -135,16 +173,36 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
           <button type="button" className={css.secondary} onClick={onClose}>{tt('multiturn.close')}</button>
         </header>
 
+        {leaves.length > 1 ? (
+          <label className={css.branchRow}>
+            <span>{tt('multiturn.branch')}</span>
+            <select value={activeId ?? ''} onChange={event => { setActiveId(event.target.value) }}>
+              {leaves.map((leaf, index) => (
+                <option key={leaf.id} value={leaf.id}>{`${index + 1}. ${leaf.prompt || tt('multiturn.initial')}`.slice(0, 48)}</option>
+              ))}
+            </select>
+            <span className={css.notice}>{tt('multiturn.branchHint')}</span>
+          </label>
+        ) : null}
+
         <div ref={listRef} className={css.rounds} data-multiturn-rounds="">
           {loading ? <p className={css.notice}>{tt('multiturn.loading')}</p> : null}
-          {rounds.map((round, index) => (
-            <article key={round.id} className={css.round} data-multiturn-round={index}>
+          {path.map((round, index) => (
+            <article key={round.id} className={css.round} data-multiturn-round={index} data-multiturn-active={round.id === latest?.id ? '' : undefined}>
               <div className={css.roundMeta}>
                 <strong>{index === 0 ? tt('multiturn.initial') : tt('multiturn.round', { n: index })}</strong>
                 <span>{round.image.model ?? ''}</span>
               </div>
               <img className={css.image} src={round.previewSrc} alt={round.prompt || tt('multiturn.initial')} />
               {round.prompt === '' ? null : <p className={css.prompt}>{round.prompt}</p>}
+              {round.id === latest?.id ? null : (
+                <div className={css.roundActions}>
+                  <button type="button" className={css.secondary} disabled={busy || loading}
+                    onClick={() => { setActiveId(round.id); inputRef.current?.focus() }}>
+                    {tt('multiturn.branchHere')}
+                  </button>
+                </div>
+              )}
             </article>
           ))}
         </div>
@@ -162,7 +220,13 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
               }
             }} />
           <div className={css.actions}>
-            <span className={css.counter}>{rounds.length}/{MULTITURN_MAX_ROUNDS}</span>
+            <span className={css.counter}>{path.length}/{MULTITURN_MAX_ROUNDS}</span>
+            {path.length === 0 ? null : (
+              <button type="button" className={css.secondary} disabled={zipBusy || busy || loading}
+                onClick={downloadZip}>
+                {tt('multiturn.downloadZip')}
+              </button>
+            )}
             {latest === undefined ? null : (
               <button type="button" className={css.secondary} disabled={busy || loading}
                 onClick={() => { downloadImage(latest.image, 'dsh-image-multiturn') }}>
