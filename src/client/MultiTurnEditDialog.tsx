@@ -21,6 +21,7 @@ import {
   multiTurnBranchPaths,
   multiTurnLeaves,
   multiTurnPath,
+  resolveMultiTurnBranchPair,
   validateMultiTurnInstruction,
   type MultiTurnBase,
   type MultiTurnRound,
@@ -71,6 +72,10 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const [rounds, setRounds] = useState<MultiTurnRound[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [compare, setCompare] = useState(false)
+  const [slider, setSlider] = useState(false)
+  const [sliderA, setSliderA] = useState<string | null>(null)
+  const [sliderB, setSliderB] = useState<string | null>(null)
+  const [sliderPos, setSliderPos] = useState(50)
   const [instruction, setInstruction] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -94,6 +99,10 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
     setRounds([])
     setActiveId(null)
     setCompare(false)
+    setSlider(false)
+    setSliderA(null)
+    setSliderB(null)
+    setSliderPos(50)
     setImportedBase(null)
     void resolveSource(image, src).then(resolved => {
       if (cancelled) return
@@ -117,6 +126,10 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const leaves = multiTurnLeaves(rounds)
   const branches = multiTurnBranchPaths(rounds)
   const comparing = compare && leaves.length > 1
+  const sliding = slider && leaves.length > 1
+  const sliderPair = resolveMultiTurnBranchPair(leaves, sliderA, sliderB)
+  const branchA = sliderPair === undefined ? undefined : branches.find(branch => branch.leafId === sliderPair.a)
+  const branchB = sliderPair === undefined ? undefined : branches.find(branch => branch.leafId === sliderPair.b)
   const latest = path[path.length - 1]
   const reachedLimit = path.length >= MULTITURN_MAX_ROUNDS
   const activeBase = importedBase ?? base
@@ -249,7 +262,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
         </header>
 
         {leaves.length > 1 ? (
-          <label className={css.branchRow}>
+          <div className={css.branchRow}>
             <span>{tt('multiturn.branch')}</span>
             <select value={activeId ?? ''} onChange={event => { setActiveId(event.target.value) }}>
               {leaves.map((leaf, index) => (
@@ -257,16 +270,60 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
               ))}
             </select>
             <button type="button" className={css.secondary} aria-pressed={comparing} disabled={busy || loading}
-              onClick={() => { setCompare(value => !value) }}>
+              onClick={() => { setCompare(value => !value); setSlider(false) }}>
               {tt(comparing ? 'multiturn.compareExit' : 'multiturn.compare')}
             </button>
+            <button type="button" className={css.secondary} aria-pressed={sliding} disabled={busy || loading}
+              onClick={() => { setSlider(value => !value); setCompare(false) }}>
+              {tt(sliding ? 'multiturn.sliderExit' : 'multiturn.sliderCompare')}
+            </button>
             <span className={css.notice}>{tt('multiturn.branchHint')}</span>
-          </label>
+          </div>
         ) : null}
 
-        <div ref={listRef} className={css.rounds} data-multiturn-rounds="" data-multiturn-compare={comparing ? '' : undefined}>
+        <div ref={listRef} className={css.rounds} data-multiturn-rounds="" data-multiturn-compare={comparing ? '' : undefined} data-multiturn-slider={sliding ? '' : undefined}>
           {loading ? <p className={css.notice}>{tt('multiturn.loading')}</p> : null}
-          {comparing ? (
+          {sliding && branchA !== undefined && branchB !== undefined ? (
+            <div className={css.sliderBox} data-multiturn-ab="">
+              <div className={css.sliderStage}>
+                <img src={branchB.leaf.previewSrc} alt={tt('multiturn.sliderB')} />
+                <img src={branchA.leaf.previewSrc} alt={tt('multiturn.sliderA')}
+                  style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }} />
+                <span className={css.sliderBadgeA}>A</span>
+                <span className={css.sliderBadgeB}>B</span>
+              </div>
+              <input className={css.sliderRange} type="range" min={0} max={100} step={1} value={sliderPos}
+                aria-label={tt('multiturn.sliderCompare')}
+                onChange={event => { setSliderPos(Number(event.target.value)) }} />
+              <div className={css.sliderControls}>
+                <label className={css.sliderField}>A
+                  <select value={sliderPair?.a ?? ''} onChange={event => { setSliderA(event.target.value) }}>
+                    {branches.map((branch, index) => (
+                      <option key={branch.leafId} value={branch.leafId}>{`${index + 1}. ${branch.leaf.prompt || tt('multiturn.initial')}`.slice(0, 48)}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={css.sliderField}>B
+                  <select value={sliderPair?.b ?? ''} onChange={event => { setSliderB(event.target.value) }}>
+                    {branches.map((branch, index) => (
+                      <option key={branch.leafId} value={branch.leafId}>{`${index + 1}. ${branch.leaf.prompt || tt('multiturn.initial')}`.slice(0, 48)}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className={css.sliderActions}>
+                <button type="button" className={css.secondary} disabled={busy || loading}
+                  onClick={() => { if (sliderPair !== undefined) { setActiveId(sliderPair.a); setSlider(false); setCompare(false); inputRef.current?.focus() } }}>
+                  {tt('multiturn.useA')}
+                </button>
+                <button type="button" className={css.secondary} disabled={busy || loading}
+                  onClick={() => { if (sliderPair !== undefined) { setActiveId(sliderPair.b); setSlider(false); setCompare(false); inputRef.current?.focus() } }}>
+                  {tt('multiturn.useB')}
+                </button>
+              </div>
+              <p className={css.notice}>{tt('multiturn.sliderHint')}</p>
+            </div>
+          ) : comparing ? (
             <div className={css.compareGrid}>
               {branches.map((branch, branchIndex) => (
                 <section key={branch.leafId} className={css.compareColumn} data-multiturn-branch={branchIndex}>
