@@ -59,7 +59,7 @@ async function invoke(route, { method = 'POST', body, headers = {}, remoteAddres
   const text = content.toString('utf8')
   let parsed
   try { parsed = JSON.parse(text) } catch { /* non-JSON (portal HTML) */ }
-  return { status, headers: responseHeaders, text, body: parsed }
+  return { status, headers: responseHeaders, text, raw: content, body: parsed }
 }
 
 const routeOf = (routes, pathName) => routes.find(route => route.path === pathName)
@@ -84,6 +84,8 @@ test('owner creates invite; remote guest redeems it, sees gallery, and cannot re
   assert.equal(portal.status, 200)
   assert.match(portal.headers['content-type'], /text\/html/)
   assert.ok(portal.text.includes('DSH 生图'))
+  assert.ok(portal.text.includes('下载全部（ZIP）'))
+  assert.ok(portal.text.includes('邀请管理'))
   assert.ok(portal.headers['content-security-policy'].includes("default-src 'none'"))
 
   const redeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
@@ -208,4 +210,60 @@ test('guest routes reject cross-site metadata', async () => {
     method: 'GET', headers: { 'sec-fetch-site': 'cross-site' }, host: 'images.example', remoteAddress: '203.0.113.9',
   })
   assert.equal(result.status, 403)
+})
+
+test('manage scope manages invites/devices, downloads a gallery ZIP, and records audit events', async () => {
+  const routes = fixture()
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const manageInvite = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '管理平板', scope: 'manage', ttlHours: 4, maxUses: 1 }, ...owner,
+  })
+  assert.equal(manageInvite.status, 200)
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: manageInvite.body.code, name: '管理设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const guest = { headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' }
+
+  const overview = await invoke(routeOf(routes, REMOTE_INVITE_API.manage), { method: 'GET', ...guest })
+  assert.equal(overview.status, 200)
+  assert.equal(overview.body.ok, true)
+  assert.equal(JSON.stringify(overview.body.audit).includes(manageInvite.body.code), false)
+  assert.ok(overview.body.audit.some(event => event.action === 'invite-created' && event.name === '管理平板'))
+  assert.ok(overview.body.audit.some(event => event.action === 'invite-redeemed' && event.name === '管理设备'))
+  assert.equal(overview.body.audit.some(event => event.action === 'invite-redeemed' && event.actor === '管理设备'), true)
+
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.manageCreate), {
+    body: { name: '管理设备创建', scope: 'read-only', ttlHours: 1, maxUses: 1 }, ...guest,
+  })
+  assert.equal(created.status, 200)
+  assert.equal(created.body.ok, true)
+  assert.match(created.body.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/)
+  const createdInvite = created.body.overview.invites.find(item => item.name === '管理设备创建')
+  assert.ok(createdInvite)
+
+  const revoked = await invoke(routeOf(routes, REMOTE_INVITE_API.manageRevoke), {
+    body: { inviteId: createdInvite.id }, ...guest,
+  })
+  assert.equal(revoked.status, 200)
+  assert.equal(revoked.body.ok, true)
+  assert.ok(revoked.body.overview.audit.some(event => event.action === 'invite-revoked' && event.name === '管理设备创建'))
+
+  const zip = await invoke(routeOf(routes, REMOTE_INVITE_API.galleryZip), { method: 'GET', ...guest })
+  assert.equal(zip.status, 200)
+  assert.equal(zip.headers['content-type'], 'application/zip')
+  assert.ok(zip.raw.subarray(0, 2).equals(Buffer.from('PK')))
+
+  const readOnly = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '只读', scope: 'read-only', ttlHours: 1, maxUses: 1 }, ...owner,
+  })
+  const readOnlyRedeem = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: readOnly.body.code, name: '只读设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const readOnlyCookie = String(readOnlyRedeem.headers['set-cookie']).split(';')[0]
+  const denied = await invoke(routeOf(routes, REMOTE_INVITE_API.manage), {
+    method: 'GET', headers: { cookie: readOnlyCookie }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.body.code, 'invite-no-manage')
 })

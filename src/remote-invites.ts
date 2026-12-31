@@ -12,6 +12,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { imageDataRoot } from './image-storage-path.ts'
 import type {
+  RemoteInviteAuditAction,
+  RemoteInviteAuditEvent,
   RemoteDeviceRecord,
   RemoteInviteCreateInput,
   RemoteInviteOverview,
@@ -22,6 +24,7 @@ import type {
 export const REMOTE_INVITE_COOKIE = 'dsh_imagegen_invite'
 export const REMOTE_INVITE_LIMIT = 100
 export const REMOTE_DEVICE_LIMIT = 200
+export const REMOTE_INVITE_AUDIT_LIMIT = 300
 export const REMOTE_INVITE_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
 export const REMOTE_INVITE_MAX_USES = { min: 1, max: 20, default: 1 } as const
 
@@ -37,6 +40,7 @@ interface StoreFile {
   version: 1
   invites: StoredInvite[]
   devices: StoredDevice[]
+  audit: RemoteInviteAuditEvent[]
 }
 
 interface RedeemedInvite {
@@ -106,11 +110,32 @@ export function normalizeInviteCode(value: string): string {
 }
 
 function emptyStore(): StoreFile {
-  return { version: 1, invites: [], devices: [] }
+  return { version: 1, invites: [], devices: [], audit: [] }
 }
 
 function isScope(value: unknown): value is RemoteInviteScope {
-  return value === 'read-only' || value === 'generate'
+  return value === 'read-only' || value === 'generate' || value === 'manage'
+}
+
+function isAuditAction(value: unknown): value is RemoteInviteAuditAction {
+  return value === 'invite-created' || value === 'invite-redeemed' || value === 'invite-revoked'
+    || value === 'device-revoked' || value === 'device-denied'
+}
+
+function readStoredAudit(value: unknown): RemoteInviteAuditEvent | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string' || !isAuditAction(record.action)
+    || typeof record.at !== 'number' || typeof record.name !== 'string') return undefined
+  return {
+    id: record.id,
+    action: record.action,
+    at: record.at,
+    name: record.name,
+    ...typeof record.inviteId === 'string' ? { inviteId: record.inviteId } : {},
+    ...typeof record.deviceId === 'string' ? { deviceId: record.deviceId } : {},
+    ...typeof record.actor === 'string' ? { actor: record.actor } : {},
+  }
 }
 
 function readStoredInvite(value: unknown): StoredInvite | undefined {
@@ -166,10 +191,30 @@ async function readStore(root: string): Promise<StoreFile> {
       devices: Array.isArray(record.devices)
         ? record.devices.map(readStoredDevice).filter((item): item is StoredDevice => item !== undefined)
         : [],
+      audit: Array.isArray(record.audit)
+        ? record.audit.map(readStoredAudit).filter((item): item is RemoteInviteAuditEvent => item !== undefined)
+        : [],
     }
   } catch {
     return emptyStore()
   }
+}
+
+function pushAudit(store: StoreFile, action: RemoteInviteAuditAction, now: number, input: {
+  inviteId?: string
+  deviceId?: string
+  name: string
+  actor?: string
+}): void {
+  store.audit = [{
+    id: randomUUID(),
+    action,
+    at: now,
+    name: input.name,
+    ...input.inviteId === undefined ? {} : { inviteId: input.inviteId },
+    ...input.deviceId === undefined ? {} : { deviceId: input.deviceId },
+    ...input.actor === undefined ? {} : { actor: input.actor },
+  }, ...store.audit].slice(0, REMOTE_INVITE_AUDIT_LIMIT)
 }
 
 async function writeStore(root: string, store: StoreFile): Promise<void> {
@@ -205,6 +250,7 @@ export async function listRemoteInvites(root = imageDataRoot()): Promise<RemoteI
     trustedHost: false,
     invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
     devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+    audit: [...store.audit],
   }
 }
 
@@ -237,6 +283,7 @@ export async function createRemoteInvite(
   return await mutate(async () => {
     const store = await readStore(root)
     store.invites = [invite, ...store.invites].slice(0, REMOTE_INVITE_LIMIT)
+    pushAudit(store, 'invite-created', now, { inviteId: invite.id, name })
     await writeStore(root, store)
     return { invite: inviteView(invite), code, invites: store.invites.map(inviteView) }
   })
@@ -257,11 +304,16 @@ export async function revokeRemoteInvite(id: string, root = imageDataRoot(), now
       device.revokedAt = now
       changed = true
     }
-    if (changed) await writeStore(root, store)
+    if (changed) {
+      const invite = store.invites.find(item => item.id === id)
+      pushAudit(store, 'invite-revoked', now, { inviteId: id, name: invite?.name ?? id })
+      await writeStore(root, store)
+    }
     return {
       trustedHost: false,
       invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
       devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+      audit: [...store.audit],
     }
   })
 }
@@ -273,12 +325,14 @@ export async function revokeRemoteDevice(id: string, root = imageDataRoot(), now
     const device = store.devices.find(item => item.id === id)
     if (device !== undefined && device.revokedAt === undefined) {
       device.revokedAt = now
+      pushAudit(store, 'device-revoked', now, { deviceId: id, inviteId: device.inviteId, name: device.name })
       await writeStore(root, store)
     }
     return {
       trustedHost: false,
       invites: [...store.invites].sort((a, b) => b.createdAt - a.createdAt).map(inviteView),
       devices: [...store.devices].sort((a, b) => b.createdAt - a.createdAt).map(deviceView),
+      audit: [...store.audit],
     }
   })
 }
@@ -316,6 +370,7 @@ export async function redeemRemoteInvite(
     }
     invite.uses += 1
     store.devices = [device, ...store.devices].slice(0, REMOTE_DEVICE_LIMIT)
+    pushAudit(store, 'invite-redeemed', now, { inviteId: invite.id, deviceId: device.id, name: device.name, actor: device.name })
     await writeStore(root, store)
     return { device: deviceView(device), token, invite: inviteView(invite) }
   })

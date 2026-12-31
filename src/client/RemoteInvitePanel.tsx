@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { REMOTE_INVITE_API, type RemoteDeviceRecord, type RemoteInviteOverview, type RemoteInviteRecord, type RemoteInviteScope } from '../protocol.ts'
+import { REMOTE_INVITE_API, type RemoteDeviceRecord, type RemoteInviteAuditAction, type RemoteInviteAuditEvent, type RemoteInviteOverview, type RemoteInviteRecord, type RemoteInviteScope } from '../protocol.ts'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
@@ -36,6 +36,16 @@ function formatTime(value: number): string {
 function portalUrl(): string {
   if (typeof window === 'undefined') return REMOTE_INVITE_API.portal
   return `${window.location.origin}${REMOTE_INVITE_API.portal}`
+}
+
+function auditKey(action: RemoteInviteAuditAction): 'remoteInvites.audit.invite-created' | 'remoteInvites.audit.invite-redeemed' | 'remoteInvites.audit.invite-revoked' | 'remoteInvites.audit.device-revoked' | 'remoteInvites.audit.device-denied' {
+  switch (action) {
+    case 'invite-created': return 'remoteInvites.audit.invite-created'
+    case 'invite-redeemed': return 'remoteInvites.audit.invite-redeemed'
+    case 'invite-revoked': return 'remoteInvites.audit.invite-revoked'
+    case 'device-revoked': return 'remoteInvites.audit.device-revoked'
+    case 'device-denied': return 'remoteInvites.audit.device-denied'
+  }
 }
 
 export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
@@ -127,7 +137,11 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
 
   const invites = overview?.invites ?? []
   const devices = overview?.devices ?? []
+  const audit: RemoteInviteAuditEvent[] = overview?.audit ?? []
   const trusted = overview?.trustedHost === true
+  const scopeLabel = (value: RemoteInviteScope): string => value === 'manage'
+    ? t('remoteInvites.scopeManage')
+    : value === 'generate' ? t('remoteInvites.scopeGenerate') : t('remoteInvites.scopeReadOnly')
 
   return (
     <section className={css.panel} data-remote-invites="">
@@ -154,7 +168,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
               {copied === 'code' ? t('remoteInvites.copied') : t('remoteInvites.copyCode')}
             </button>
           </div>
-          <p className={css.notice}>{t('remoteInvites.createdHint', { time: formatTime(created.expiresAt), uses: created.scope === 'generate' ? t('remoteInvites.scopeGenerate') : t('remoteInvites.scopeReadOnly') })}</p>
+          <p className={css.notice}>{t('remoteInvites.createdHint', { time: formatTime(created.expiresAt), uses: scopeLabel(created.scope) })}</p>
           <div className={css.createdRow}>
             <code className={css.link}>{portalUrl()}</code>
             <button type="button" className={css.secondary} onClick={() => { void copy(portalUrl(), 'link') }}>
@@ -172,9 +186,13 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
         </label>
         <label className={css.field}>
           <span>{t('remoteInvites.scope')}</span>
-          <select value={scope} onChange={event => { setScope(event.target.value === 'generate' ? 'generate' : 'read-only') }}>
+          <select value={scope} onChange={event => {
+            const next = event.target.value
+            setScope(next === 'manage' ? 'manage' : next === 'generate' ? 'generate' : 'read-only')
+          }}>
             <option value="read-only">{t('remoteInvites.scopeReadOnly')}</option>
             <option value="generate">{t('remoteInvites.scopeGenerate')}</option>
+            <option value="manage">{t('remoteInvites.scopeManage')}</option>
           </select>
         </label>
         <label className={css.field}>
@@ -206,7 +224,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                       <span className={css.badge}>{t(`remoteInvites.status.${status}`)}</span>
                     </div>
                     <p className={css.itemMeta}>
-                      {invite.scope === 'generate' ? t('remoteInvites.scopeGenerate') : t('remoteInvites.scopeReadOnly')}
+                      {scopeLabel(invite.scope)}
                       {' · '}{t('remoteInvites.usesValue', { uses: invite.uses, max: invite.maxUses })}
                       {' · '}{t('remoteInvites.expiresAt', { time: formatTime(invite.expiresAt) })}
                     </p>
@@ -232,7 +250,7 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
                     <span className={css.badge}>{device.revokedAt !== undefined ? t('remoteInvites.status.revoked') : device.expiresAt <= Date.now() ? t('remoteInvites.status.expired') : t('remoteInvites.status.active')}</span>
                   </div>
                   <p className={css.itemMeta}>
-                    {device.scope === 'generate' ? t('remoteInvites.scopeGenerate') : t('remoteInvites.scopeReadOnly')}
+                    {scopeLabel(device.scope)}
                     {' · '}{t('remoteInvites.lastSeen', { time: device.lastSeenAt === undefined ? t('remoteInvites.never') : formatTime(device.lastSeenAt) })}
                   </p>
                   {device.revokedAt === undefined ? (
@@ -245,6 +263,25 @@ export function RemoteInvitePanel({ api }: RemoteInvitePanelProps) {
             </ul>
           )}
         </div>
+      </div>
+
+      <div className={css.audit}>
+        <h4 className={css.sectionTitle}>{t('remoteInvites.audit')}</h4>
+        <p className={css.hint}>{t('remoteInvites.auditHint')}</p>
+        {audit.length === 0 ? <p className={css.empty}>{t('remoteInvites.emptyAudit')}</p> : (
+          <ul className={css.auditList}>
+            {audit.map(event => (
+              <li key={event.id} className={css.auditItem}>
+                <span className={css.auditAction}>{t(auditKey(event.action))}</span>
+                <span className={css.auditMeta}>
+                  {event.name}
+                  {event.actor !== undefined && event.actor !== event.name ? ` · ${event.actor}` : ''}
+                  {' · '}{formatTime(event.at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </section>
   )

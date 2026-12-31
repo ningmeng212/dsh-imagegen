@@ -84,6 +84,6 @@ test('invite limits, expiry, and revocation are enforced', async () => {
 test('corrupt or missing store reads as empty and the cookie constant is stable', async () => {
   const root = await tempRoot()
   await fs.writeFile(path.join(root, 'remote-invites.json'), '{broken', 'utf8')
-  assert.deepEqual(await listRemoteInvites(root), { trustedHost: false, invites: [], devices: [] })
+  assert.deepEqual(await listRemoteInvites(root), { trustedHost: false, invites: [], devices: [], audit: [] })
   assert.equal(REMOTE_INVITE_COOKIE, 'dsh_imagegen_invite')
 })

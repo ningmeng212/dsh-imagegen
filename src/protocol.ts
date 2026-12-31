@@ -36,11 +36,18 @@ export const REMOTE_INVITE_API = {
   session: '/api/dsh-imagegen/invite/session',
   generate: '/api/dsh-imagegen/invite/generate',
   image: '/api/dsh-imagegen/invite/image',
+  galleryZip: '/api/dsh-imagegen/invite/gallery.zip',
+  manage: '/api/dsh-imagegen/invite/manage',
+  manageCreate: '/api/dsh-imagegen/invite/manage/create',
+  manageRevoke: '/api/dsh-imagegen/invite/manage/revoke',
   signout: '/api/dsh-imagegen/invite/signout',
 } as const
 
-/** What an invited guest may do. `generate` includes viewing/downloading. */
-export type RemoteInviteScope = 'read-only' | 'generate'
+/** Fine-grained guest capability:
+ *  - `read-only`: view the gallery and download single images.
+ *  - `generate`: read-only plus create images in the guest portal.
+ *  - `manage`: generate plus manage invites/devices from the guest portal. */
+export type RemoteInviteScope = 'read-only' | 'generate' | 'manage'
 
 export interface RemoteInviteRecord {
   id: string
@@ -64,11 +71,28 @@ export interface RemoteDeviceRecord {
   revokedAt?: number
 }
 
+export type RemoteInviteAuditAction =
+  | 'invite-created' | 'invite-redeemed' | 'invite-revoked'
+  | 'device-revoked' | 'device-denied'
+
+export interface RemoteInviteAuditEvent {
+  id: string
+  action: RemoteInviteAuditAction
+  at: number
+  inviteId?: string
+  deviceId?: string
+  name: string
+  /** Device/request label when the event happened, if known. */
+  actor?: string
+}
+
 export interface RemoteInviteOverview {
   invites: RemoteInviteRecord[]
   devices: RemoteDeviceRecord[]
   /** True only when the profile opts into authenticated trusted-host mode. */
   trustedHost: boolean
+  /** Newest-first bounded access audit trail (never contains secrets). */
+  audit: RemoteInviteAuditEvent[]
 }
 
 export interface RemoteInviteCreateInput {
