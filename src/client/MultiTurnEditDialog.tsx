@@ -7,6 +7,13 @@ import { useImageGenLanguageTick } from './use-language.ts'
 import { downloadBlob, downloadImage, imageExtension } from './result-board.ts'
 import { createZipStore } from '../zip-store.ts'
 import {
+  MULTITURN_PROJECT_ERRORS,
+  MULTITURN_PROJECT_MAX_BYTES,
+  exportMultiTurnProject,
+  multiTurnBranchArchive,
+  parseMultiTurnProject,
+} from './multiturn-project.ts'
+import {
   MULTITURN_MAX_ROUNDS,
   appendMultiTurnBranch,
   buildMultiTurnRequest,
@@ -58,6 +65,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const dialog = useRef<HTMLDialogElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const heading = useId()
   const [rounds, setRounds] = useState<MultiTurnRound[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -65,6 +73,8 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [zipBusy, setZipBusy] = useState(false)
+  const [projectBusy, setProjectBusy] = useState(false)
+  const [importedBase, setImportedBase] = useState<MultiTurnBase | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -81,6 +91,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
     setError('')
     setRounds([])
     setActiveId(null)
+    setImportedBase(null)
     void resolveSource(image, src).then(resolved => {
       if (cancelled) return
       const initial = createMultiTurnRound('', resolved.image)
@@ -103,9 +114,10 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const leaves = multiTurnLeaves(rounds)
   const latest = path[path.length - 1]
   const reachedLimit = path.length >= MULTITURN_MAX_ROUNDS
+  const activeBase = importedBase ?? base
 
   const send = async (): Promise<void> => {
-    if (busy || loading || latest === undefined) return
+    if (busy || loading || projectBusy || latest === undefined) return
     if (reachedLimit) {
       setError(tt('multiturn.roundLimit'))
       return
@@ -118,7 +130,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
     setBusy(true)
     setError('')
     try {
-      const result = await api.generate(buildMultiTurnRequest(latest.image, instruction, base))
+      const result = await api.generate(buildMultiTurnRequest(latest.image, instruction, activeBase))
       const resultImage = result.images[0]
       if (resultImage === undefined) throw new Error(tt('multiturn.noImage'))
       const round = createMultiTurnRound(instruction.trim(), resultImage, Date.now(), undefined, latest.id)
@@ -133,7 +145,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   }
 
   const downloadZip = (): void => {
-    if (zipBusy || path.length === 0) return
+    if (zipBusy || projectBusy || path.length === 0) return
     setZipBusy(true)
     try {
       const files = path.flatMap((round, index) => {
@@ -156,6 +168,64 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
       setError(tt('multiturn.zipFailed', { error: errorMessage(caught) }))
     } finally {
       setZipBusy(false)
+    }
+  }
+
+  const downloadAllBranches = (): void => {
+    if (zipBusy || projectBusy || loading || rounds.length === 0) return
+    setZipBusy(true)
+    setError('')
+    try {
+      const archive = multiTurnBranchArchive(rounds, activeBase)
+      const files = archive.files.map(file => ({ name: file.name, data: file.data }))
+      files.push({
+        name: 'manifest.json',
+        data: new TextEncoder().encode(JSON.stringify(archive.manifest, null, 2)),
+      })
+      const zip = createZipStore(files)
+      downloadBlob(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }), `dsh-imagegen-multiturn-all-branches-${new Date().toISOString().slice(0, 10)}.zip`)
+    } catch (caught) {
+      const message = errorMessage(caught)
+      setError(message === 'multiturn-no-image' ? tt('multiturn.noImage') : tt('multiturn.zipFailed', { error: message }))
+    } finally {
+      setZipBusy(false)
+    }
+  }
+
+  const exportProject = (): void => {
+    if (busy || loading || projectBusy || rounds.length === 0) return
+    setError('')
+    try {
+      const text = exportMultiTurnProject(rounds, activeId, activeBase)
+      downloadBlob(new Blob([text], { type: 'application/json' }), `dsh-imagegen-multiturn-project-${new Date().toISOString().slice(0, 10)}.json`)
+    } catch (caught) {
+      setError(tt('multiturn.projectImportFailed', { error: errorMessage(caught) }))
+    }
+  }
+
+  const importProject = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (file === undefined || busy || loading || projectBusy) return
+    if (file.size > MULTITURN_PROJECT_MAX_BYTES) {
+      setError(tt('multiturn.projectTooLarge'))
+      return
+    }
+    setProjectBusy(true)
+    setError('')
+    try {
+      const parsed = parseMultiTurnProject(await file.text())
+      setRounds(parsed.rounds)
+      setActiveId(parsed.activeId)
+      setImportedBase(parsed.base)
+      setInstruction('')
+    } catch (caught) {
+      const message = errorMessage(caught)
+      setError(message === MULTITURN_PROJECT_ERRORS.invalid || message === MULTITURN_PROJECT_ERRORS.tooLarge
+        ? tt(message === MULTITURN_PROJECT_ERRORS.invalid ? 'multiturn.projectInvalid' : 'multiturn.projectTooLarge')
+        : tt('multiturn.projectImportFailed', { error: message }))
+    } finally {
+      setProjectBusy(false)
     }
   }
 
@@ -221,19 +291,37 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
             }} />
           <div className={css.actions}>
             <span className={css.counter}>{path.length}/{MULTITURN_MAX_ROUNDS}</span>
+            <input ref={fileRef} type="file" accept=".json,application/json" style={{ display: 'none' }}
+              onChange={event => { void importProject(event) }} />
+            <button type="button" className={css.secondary} disabled={busy || loading || projectBusy || zipBusy}
+              onClick={() => { fileRef.current?.click() }}>
+              {tt('multiturn.importProject')}
+            </button>
+            {rounds.length === 0 ? null : (
+              <button type="button" className={css.secondary} disabled={busy || loading || projectBusy}
+                onClick={exportProject}>
+                {tt('multiturn.exportProject')}
+              </button>
+            )}
             {path.length === 0 ? null : (
-              <button type="button" className={css.secondary} disabled={zipBusy || busy || loading}
+              <button type="button" className={css.secondary} disabled={zipBusy || projectBusy || busy || loading}
                 onClick={downloadZip}>
                 {tt('multiturn.downloadZip')}
               </button>
             )}
+            {leaves.length <= 1 ? null : (
+              <button type="button" className={css.secondary} disabled={zipBusy || projectBusy || busy || loading}
+                onClick={downloadAllBranches}>
+                {tt('multiturn.downloadAllBranches')}
+              </button>
+            )}
             {latest === undefined ? null : (
-              <button type="button" className={css.secondary} disabled={busy || loading}
+              <button type="button" className={css.secondary} disabled={busy || loading || projectBusy}
                 onClick={() => { downloadImage(latest.image, 'dsh-image-multiturn') }}>
                 {tt('multiturn.downloadLatest')}
               </button>
             )}
-            <button type="button" className={css.primary} disabled={busy || loading || reachedLimit}
+            <button type="button" className={css.primary} disabled={busy || loading || projectBusy || reachedLimit}
               onClick={() => { void send() }}>
               {busy ? tt('multiturn.sending') : tt('multiturn.send')}
             </button>
