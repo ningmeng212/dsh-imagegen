@@ -93,6 +93,20 @@ export function multiTurnLeaves(rounds: MultiTurnRound[]): MultiTurnRound[] {
   return rounds.filter(round => !parents.has(round.id))
 }
 
+export interface MultiTurnBranchPath {
+  leafId: string
+  leaf: MultiTurnRound
+  path: MultiTurnRound[]
+}
+
+/**
+ * One column per retained branch for side-by-side comparison: the leaf plus
+ * its full parent chain in chronological order.
+ */
+export function multiTurnBranchPaths(rounds: MultiTurnRound[]): MultiTurnBranchPath[] {
+  return multiTurnLeaves(rounds).map(leaf => ({ leafId: leaf.id, leaf, path: multiTurnPath(rounds, leaf.id) }))
+}
+
 export function buildMultiTurnRequest(current: GeneratedImage, instruction: string, base: MultiTurnBase): GenerateRequest {
   const prompt = instruction.trim()
   const request: GenerateRequest = {

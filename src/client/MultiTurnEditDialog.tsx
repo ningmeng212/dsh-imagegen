@@ -18,6 +18,7 @@ import {
   appendMultiTurnBranch,
   buildMultiTurnRequest,
   createMultiTurnRound,
+  multiTurnBranchPaths,
   multiTurnLeaves,
   multiTurnPath,
   validateMultiTurnInstruction,
@@ -69,6 +70,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
   const heading = useId()
   const [rounds, setRounds] = useState<MultiTurnRound[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [compare, setCompare] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -91,6 +93,7 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
     setError('')
     setRounds([])
     setActiveId(null)
+    setCompare(false)
     setImportedBase(null)
     void resolveSource(image, src).then(resolved => {
       if (cancelled) return
@@ -112,6 +115,8 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
 
   const path = multiTurnPath(rounds, activeId)
   const leaves = multiTurnLeaves(rounds)
+  const branches = multiTurnBranchPaths(rounds)
+  const comparing = compare && leaves.length > 1
   const latest = path[path.length - 1]
   const reachedLimit = path.length >= MULTITURN_MAX_ROUNDS
   const activeBase = importedBase ?? base
@@ -251,13 +256,42 @@ export function MultiTurnEditDialog({ api, image, src, base, onClose }: {
                 <option key={leaf.id} value={leaf.id}>{`${index + 1}. ${leaf.prompt || tt('multiturn.initial')}`.slice(0, 48)}</option>
               ))}
             </select>
+            <button type="button" className={css.secondary} aria-pressed={comparing} disabled={busy || loading}
+              onClick={() => { setCompare(value => !value) }}>
+              {tt(comparing ? 'multiturn.compareExit' : 'multiturn.compare')}
+            </button>
             <span className={css.notice}>{tt('multiturn.branchHint')}</span>
           </label>
         ) : null}
 
-        <div ref={listRef} className={css.rounds} data-multiturn-rounds="">
+        <div ref={listRef} className={css.rounds} data-multiturn-rounds="" data-multiturn-compare={comparing ? '' : undefined}>
           {loading ? <p className={css.notice}>{tt('multiturn.loading')}</p> : null}
-          {path.map((round, index) => (
+          {comparing ? (
+            <div className={css.compareGrid}>
+              {branches.map((branch, branchIndex) => (
+                <section key={branch.leafId} className={css.compareColumn} data-multiturn-branch={branchIndex}>
+                  <header className={css.compareHead}>
+                    <strong>{`${tt('multiturn.branch')} ${branchIndex + 1}`}</strong>
+                    <button type="button" className={css.secondary} disabled={busy || loading}
+                      onClick={() => { setActiveId(branch.leafId); setCompare(false); inputRef.current?.focus() }}>
+                      {tt('multiturn.useBranch')}
+                    </button>
+                  </header>
+                  {branch.path.map((round, index) => (
+                    <article key={round.id} className={css.round} data-multiturn-round={index}
+                      data-multiturn-active={round.id === branch.leafId ? '' : undefined}>
+                      <div className={css.roundMeta}>
+                        <strong>{index === 0 ? tt('multiturn.initial') : tt('multiturn.round', { n: index })}</strong>
+                        <span>{round.image.model ?? ''}</span>
+                      </div>
+                      <img className={css.image} src={round.previewSrc} alt={round.prompt || tt('multiturn.initial')} />
+                      {round.prompt === '' ? null : <p className={css.prompt}>{round.prompt}</p>}
+                    </article>
+                  ))}
+                </section>
+              ))}
+            </div>
+          ) : path.map((round, index) => (
             <article key={round.id} className={css.round} data-multiturn-round={index} data-multiturn-active={round.id === latest?.id ? '' : undefined}>
               <div className={css.roundMeta}>
                 <strong>{index === 0 ? tt('multiturn.initial') : tt('multiturn.round', { n: index })}</strong>

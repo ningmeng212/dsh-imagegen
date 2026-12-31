@@ -7,6 +7,7 @@ import {
   appendMultiTurnRound,
   buildMultiTurnRequest,
   createMultiTurnRound,
+  multiTurnBranchPaths,
   multiTurnLeaves,
   multiTurnPath,
   validateMultiTurnInstruction,
@@ -92,11 +93,19 @@ test('branches keep sibling paths and switch between leaves without losing turns
   assert.deepEqual(multiTurnPath(rounds, 'turn-2b').map(round => round.id), ['initial', 'turn-1', 'turn-2b'])
   assert.deepEqual(multiTurnPath(rounds, 'turn-2').map(round => round.id), ['initial', 'turn-1', 'turn-2'])
   assert.deepEqual(multiTurnLeaves(rounds).map(round => round.id), ['turn-2', 'turn-2b'])
+  assert.deepEqual(multiTurnBranchPaths(rounds).map(branch => ({
+    leafId: branch.leafId,
+    ids: branch.path.map(round => round.id),
+  })), [
+    { leafId: 'turn-2', ids: ['initial', 'turn-1', 'turn-2'] },
+    { leafId: 'turn-2b', ids: ['initial', 'turn-1', 'turn-2b'] },
+  ])
 
   const third = createMultiTurnRound('with a bag', image, 5000, 'turn-3b', 'turn-2b')
   assert.deepEqual(multiTurnPath(rounds, 'missing'), [])
   rounds = appendMultiTurnBranch(rounds, third)
   assert.deepEqual(multiTurnLeaves(rounds).map(round => round.id), ['turn-2', 'turn-3b'])
+  assert.deepEqual(multiTurnBranchPaths(rounds).map(branch => branch.leafId), ['turn-2', 'turn-3b'])
 
   const deep = [initial]
   let parentId = 'initial'
