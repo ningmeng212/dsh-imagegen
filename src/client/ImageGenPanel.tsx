@@ -129,7 +129,7 @@ import { fullEcommerceProjectGroup, historyGroupHasVersions } from './ecommerce-
 import { createZipStore } from '../zip-store.ts'
 import { completionNotifyPermission, readCompletionNotifyPreference, requestCompletionNotifyPermission, showCompletionNotification, writeCompletionNotifyPreference } from './notify.ts'
 import { ResultSheet } from './ResultSheet.tsx'
-import { DOWNLOAD_NOTICE_EVENT, downloadBlob, downloadImage, downloadUrl, imageExtension, type DownloadNoticeDetail } from './result-board.ts'
+import { DOWNLOAD_NOTICE_EVENT, downloadBlob, downloadImage, downloadUrl, imageExtension, saveImageToAlbum, shareImageWithSystem, type DownloadNoticeDetail } from './result-board.ts'
 import css from './panel.module.css'
 import resultCss from './studio-results.module.css'
 
@@ -1091,11 +1091,17 @@ export function ImageGenPanel(props: {
     const onDownloadNotice = (event: Event): void => {
       const detail = (event as CustomEvent<DownloadNoticeDetail>).detail
       if (detail === null || typeof detail !== 'object') return
-      const message = detail.saved
-        ? tt('download.savedToPhone', { path: detail.path ?? '' })
-        : detail.fallback
-          ? tt('download.saveFailedFallback', { error: detail.error ?? '' })
-          : tt('download.saveFailed', { error: detail.error ?? '' })
+      const message = detail.kind === 'album'
+        ? detail.saved
+          ? tt('album.saved', { path: detail.path ?? '' })
+          : tt('album.failed', { error: detail.error ?? '' })
+        : detail.kind === 'share'
+          ? tt('share.system.failed', { error: detail.error ?? '' })
+          : detail.saved
+            ? tt('download.savedToPhone', { path: detail.path ?? '' })
+            : detail.fallback
+              ? tt('download.saveFailedFallback', { error: detail.error ?? '' })
+              : tt('download.saveFailed', { error: detail.error ?? '' })
       setDownloadNotice(message)
       if (downloadNoticeTimer.current !== undefined) window.clearTimeout(downloadNoticeTimer.current)
       downloadNoticeTimer.current = window.setTimeout(() => { setDownloadNotice(null) }, 5000)
@@ -1164,6 +1170,8 @@ export function ImageGenPanel(props: {
         ],
         [
           { id: 'metadata', label: tt('metadata.view'), onSelect: () => { setImageMenu(null); setMetadataTarget({ image, source: request }) } },
+          { id: 'album', label: tt('album.save'), onSelect: () => { void saveImageToAlbum(image, 'dsh-image', request) } },
+          { id: 'system-share', label: tt('share.system'), onSelect: () => { void shareImageWithSystem(image, 'dsh-image', request) } },
           { id: 'download', label: tt('download'), onSelect: () => { downloadImage(image, 'dsh-image', request) } },
           { id: 'export', label: tt('export.menu'), onSelect: () => { setImageMenu(null); setExportImage(image) } },
         ],
@@ -4100,6 +4108,9 @@ export function ImageGenPanel(props: {
     && (viewingEntry === null || viewingEntry.comparisonId === studioRun.id)
 
   const previewImage = preview === null ? null : preview.images[preview.index] ?? null
+  const previewProvenance = viewingEntry ?? viewingGalleryEntry ?? (preview === null
+    ? undefined
+    : { prompt: preview.originalPrompts[preview.index] ?? '', model: preview.images[preview.index]?.model })
   const revisedPreviewPrompt = previewImage?.revisedPrompt
   const previewPrompt = (revisedPreviewPrompt?.trim() ? revisedPreviewPrompt : null)
     ?? preview?.originalPrompts[preview.index] ?? ''
@@ -6090,8 +6101,24 @@ export function ImageGenPanel(props: {
                   </button>
                   <button
                     type="button"
+                    className={css.lightboxEdit}
+                    data-save-album=""
+                    onClick={() => { void saveImageToAlbum(previewImage, `dsh-image-${preview.index + 1}`, previewProvenance) }}
+                  >
+                    {tt('album.save')}
+                  </button>
+                  <button
+                    type="button"
+                    className={css.lightboxEdit}
+                    data-system-share=""
+                    onClick={() => { void shareImageWithSystem(previewImage, `dsh-image-${preview.index + 1}`, previewProvenance) }}
+                  >
+                    {tt('share.system')}
+                  </button>
+                  <button
+                    type="button"
                     className={css.lightboxDownload}
-                    onClick={() => downloadImage(previewImage, `dsh-image-${preview.index + 1}`, viewingEntry ?? viewingGalleryEntry ?? { prompt: preview.originalPrompts[preview.index] ?? '', model: previewImage.model })}
+                    onClick={() => downloadImage(previewImage, `dsh-image-${preview.index + 1}`, previewProvenance)}
                   >
                     {tt('download')}
                   </button>

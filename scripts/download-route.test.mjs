@@ -88,6 +88,34 @@ test('download routes save bytes to the configured host directory', async () => 
   }
 })
 
+test('album route saves images only into the configured album directory', async () => {
+  const album = route('download/album')
+  assert.ok(album)
+  const directory = path.join(root, 'album')
+  const previous = process.env.DSH_IMAGE_ALBUM_DIR
+  process.env.DSH_IMAGE_ALBUM_DIR = directory
+  try {
+    const saved = await invoke(album, {
+      body: Buffer.from([4, 5, 6]),
+      headers: { 'content-type': 'image/png' },
+      url: `/api/dsh-imagegen/download/album?name=${encodeURIComponent('相册.png')}`,
+    })
+    assert.equal(saved.body.ok, true)
+    assert.equal(saved.body.fileName, '相册.png')
+    assert.equal(saved.body.path, path.join(directory, '相册.png'))
+    assert.deepEqual([...await fs.readFile(saved.body.path)], [4, 5, 6])
+    const rejected = await invoke(album, {
+      body: Buffer.from('plain'),
+      headers: { 'content-type': 'text/plain' },
+    })
+    assert.equal(rejected.status, 415)
+    assert.equal(rejected.body.code, 'album-unsupported-type')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_IMAGE_ALBUM_DIR
+    else process.env.DSH_IMAGE_ALBUM_DIR = previous
+  }
+})
+
 test('data-folder route reports a missing file manager without crashing', async () => {
   const open = route('data-folder/open')
   assert.ok(open)

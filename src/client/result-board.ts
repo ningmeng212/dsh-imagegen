@@ -24,6 +24,7 @@ export interface DownloadNoticeDetail {
   fileName?: string
   error?: string
   fallback?: boolean
+  kind?: 'download' | 'album' | 'share'
 }
 
 function notifyDownload(detail: DownloadNoticeDetail): void {
@@ -126,17 +127,91 @@ function browserDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => { URL.revokeObjectURL(url) }, 60_000)
 }
 
-/** Download the original bytes (never a re-encoded copy).
- *
- * PNG downloads carry the prompt and parameters in `dsh-imagegen.*` metadata
- * chunks so the file stays self-describing; other formats pass through. */
-export function downloadImage(image: GeneratedImage, name: string, source?: ProvenanceSource): void {
+/** Build the downloadable image blob; PNGs carry provenance metadata. */
+function imageDownloadBlob(image: GeneratedImage, name: string, source?: ProvenanceSource): { blob: Blob; fileName: string } {
   const original = bytesFromBase64(image.b64)
   const bytes = image.mime.toLowerCase().includes('png')
     ? embedPngMetadata(original, imageProvenance(image, source))
     : original
   const copy = new Uint8Array(bytes)
-  downloadBlob(new Blob([copy.buffer], { type: image.mime }), `${name}.${extensionOf(image.mime)}`)
+  return {
+    blob: new Blob([copy.buffer], { type: image.mime }),
+    fileName: `${name}.${extensionOf(image.mime)}`,
+  }
+}
+
+/** Download the original bytes (never a re-encoded copy).
+ *
+ * PNG downloads carry the prompt and parameters in `dsh-imagegen.*` metadata
+ * chunks so the file stays self-describing; other formats pass through. */
+export function downloadImage(image: GeneratedImage, name: string, source?: ProvenanceSource): void {
+  const { blob, fileName } = imageDownloadBlob(image, name, source)
+  downloadBlob(blob, fileName)
+}
+
+/**
+ * Save an image into the phone's gallery-visible album directory through the
+ * host. Falls back to the normal download when no album directory exists.
+ */
+export async function saveImageToAlbum(image: GeneratedImage, name: string, source?: ProvenanceSource): Promise<void> {
+  const { blob, fileName } = imageDownloadBlob(image, name, source)
+  let response: Response
+  try {
+    response = await fetch(`${DOWNLOAD_API.album}?name=${encodeURIComponent(fileName)}`, {
+      method: 'POST',
+      headers: { 'content-type': blob.type || 'application/octet-stream' },
+      body: blob,
+    })
+  } catch (error) {
+    notifyDownload({ saved: false, fallback: true, kind: 'album', error: error instanceof Error ? error.message : String(error) })
+    downloadBlob(blob, fileName)
+    return
+  }
+  let body: { ok?: unknown; path?: unknown; fileName?: unknown; message?: unknown } | null = null
+  try {
+    body = await response.json() as { ok?: unknown; path?: unknown; fileName?: unknown; message?: unknown }
+  } catch {
+    // Non-JSON error bodies fall through to the status check below.
+  }
+  if (!response.ok || body?.ok !== true || typeof body.path !== 'string') {
+    notifyDownload({
+      saved: false,
+      fallback: true,
+      kind: 'album',
+      error: typeof body?.message === 'string' ? body.message : `HTTP ${response.status}`,
+    })
+    downloadBlob(blob, fileName)
+    return
+  }
+  notifyDownload({
+    saved: true,
+    kind: 'album',
+    path: body.path,
+    fileName: typeof body.fileName === 'string' ? body.fileName : fileName,
+  })
+}
+
+/**
+ * Hand the image to the system share sheet when the WebView supports
+ * navigator.share with files; otherwise fall back to saving it to the album.
+ */
+export async function shareImageWithSystem(image: GeneratedImage, name: string, source?: ProvenanceSource): Promise<void> {
+  const { blob, fileName } = imageDownloadBlob(image, name, source)
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File === 'function') {
+    try {
+      const file = new File([blob], fileName, { type: blob.type || 'image/png' })
+      const payload = { files: [file], title: fileName }
+      const canShare = typeof navigator.canShare !== 'function' || navigator.canShare(payload)
+      if (canShare) {
+        await navigator.share(payload)
+        return
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      // Unsupported or blocked share: fall back to the album below.
+    }
+  }
+  await saveImageToAlbum(image, name, source)
 }
 
 /**
