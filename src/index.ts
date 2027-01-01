@@ -422,10 +422,6 @@ export interface Config {
   queueConcurrency?: number
   /** Reuse an identical completed generation from history instead of calling upstream again. */
   generationCache?: boolean
-  /** POST generation completion/failure events to an external URL. */
-  webhookEnabled?: boolean
-  webhookUrl?: string
-  webhookSecret?: string
   /**
    * While the studio is open, hand the whole left column to image history: the
    * shell's brand row, New Session button and panel list step aside so the
@@ -546,9 +542,6 @@ const configSchema = z.object({
   downloadTimeoutSeconds: z.number().default(60).volatile(),
   queueConcurrency: z.number().default(4).volatile(),
   generationCache: z.boolean().default(true).volatile(),
-  webhookEnabled: z.boolean().default(false).volatile(),
-  webhookUrl: z.string().default('').volatile(),
-  webhookSecret: z.string().role('secret').default('').volatile(),
   sidebarTakeover: z.boolean().default(true).volatile(),
   storageEnabled: z.boolean().default(false).volatile(),
   storageEndpoint: z.string().default('').volatile(),
@@ -693,10 +686,6 @@ export interface EffectiveConfig {
   queueConcurrency: number
   /** Whether identical completed generations may be reused from history. */
   generationCache: boolean
-  /** Generation completion webhook settings (secret stays host-side). */
-  webhookEnabled: boolean
-  webhookUrl: string
-  webhookSecret: string
   /** Whether the studio claims the whole left column while it is open. */
   sidebarTakeover: boolean
   /** Infinite-canvas skill settings. */
@@ -870,9 +859,6 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
       downloadTimeoutMs: effectiveDownloadTimeoutMs(value.downloadTimeoutSeconds),
       queueConcurrency: value.queueConcurrency ?? 4,
       generationCache: value.generationCache ?? true,
-      webhookEnabled: value.webhookEnabled ?? false,
-      webhookUrl: typeof value.webhookUrl === 'string' ? value.webhookUrl.trim() : '',
-      webhookSecret: typeof value.webhookSecret === 'string' ? value.webhookSecret.trim() : '',
       sidebarTakeover: value.sidebarTakeover ?? true,
       skills: {
         enabled: value.skillsEnabled ?? true,
@@ -908,9 +894,6 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
       downloadTimeoutMs: value.downloadTimeoutMs,
       queueConcurrency: value.queueConcurrency,
       cacheEnabled: value.generationCache,
-      webhookEnabled: value.webhookEnabled,
-      webhookUrl: value.webhookUrl,
-      webhookSecret: value.webhookSecret,
     }
   }
 

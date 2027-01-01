@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.72.0'
+export const PLUGIN_VERSION = '1.72.1'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -393,9 +393,6 @@ export const TASK_API = {
   clear: '/api/dsh-imagegen/tasks/clear',
   promote: '/api/dsh-imagegen/tasks/promote',
 } as const
-
-/** Outbound generation-completion webhook settings probe. */
-export const WEBHOOK_API = { test: '/api/dsh-imagegen/webhook/test' } as const
 
 /** Reveal the host data directory (saved images) in the OS file manager. */
 export const DATA_FOLDER_API = '/api/dsh-imagegen/data-folder/open' as const

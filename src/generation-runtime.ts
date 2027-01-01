@@ -18,7 +18,6 @@ import { vendorOf, type SubscriptionManager, type SubscriptionReferenceImage } f
 import { appendHistory, findCachedGeneration } from './history-store.ts'
 import { ApiKeyPool, parseApiKeys } from './api-key-pool.ts'
 import { GenerationTaskQueue, MAX_TERMINAL_RESULT_BYTES, type GenerationTaskPersistence } from './task-queue.ts'
-import { buildGenerationWebhookPayload, deliverWebhook } from './webhook.ts'
 import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, PromptVersionInput, SubscriptionProvider } from './protocol.ts'
 
 /** A channel with its resolved API key (the settings doc holds the key
@@ -37,10 +36,6 @@ export interface ChannelsView {
   queueConcurrency?: number
   /** Reuse a saved generation with identical inputs instead of calling the upstream again. */
   cacheEnabled?: boolean
-  /** Outbound completion webhook (configured in settings). */
-  webhookEnabled?: boolean
-  webhookUrl?: string
-  webhookSecret?: string
 }
 
 export interface HistorySink {
@@ -75,14 +70,7 @@ export class ImageGenerationRuntime {
   }
 
   async run(request: GenerateRequest, signal?: AbortSignal, taskId?: string): Promise<GenerateResult> {
-    try {
-      const result = await this.runOnce(request, signal)
-      this.notifyWebhook('generation.completed', request, taskId, result)
-      return result
-    } catch (error) {
-      if (signal?.aborted !== true) this.notifyWebhook('generation.failed', request, taskId, undefined, error)
-      throw error
-    }
+    return this.runOnce(request, signal)
   }
 
   private async runOnce(request: GenerateRequest, signal?: AbortSignal): Promise<GenerateResult> {
@@ -247,27 +235,6 @@ export class ImageGenerationRuntime {
     }))
   }
 
-  /** Fire-and-forget completion/failure notification; settings are re-read so
-   *  editing the webhook in the card takes effect without reloading the plugin. */
-  private notifyWebhook(
-    event: 'generation.completed' | 'generation.failed',
-    request: GenerateRequest,
-    taskId: string | undefined,
-    result?: GenerateResult,
-    error?: unknown,
-  ): void {
-    let view: ChannelsView
-    try { view = this.resolve() } catch { return }
-    if (view.webhookEnabled !== true) return
-    const url = typeof view.webhookUrl === 'string' ? view.webhookUrl.trim() : ''
-    if (url === '') return
-    const payload = buildGenerationWebhookPayload(event, request, {
-      ...(taskId === undefined ? {} : { taskId }),
-      ...(result === undefined ? {} : { result }),
-      ...(error === undefined ? {} : { error: error instanceof Error ? error.message : String(error) }),
-    })
-    void deliverWebhook({ url, secret: view.webhookSecret, payload }).catch(() => {})
-  }
 }
 
 /** Whether a failure may be specific to one API key and worth trying another. */
