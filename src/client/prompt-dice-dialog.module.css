@@ -1,0 +1,56 @@
+.dialog {
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  box-shadow: 0 20px 64px rgb(0 0 0 / 24%);
+  font: 13px var(--dsw-font-family, system-ui);
+}
+.dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.form { display: grid; gap: 12px; padding: 22px; }
+.form h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 17px; }
+.hint { margin: 0; color: var(--dsw-alias-label-secondary, #5f6070); line-height: 1.5; }
+.categories { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.category {
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+}
+.categoryHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.categoryLabel { color: var(--dsw-alias-label-secondary, #5f6070); font-size: 12px; }
+.categoryValue { margin: 4px 0 0; line-height: 1.45; font-weight: 550; }
+.lockButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--dsw-alias-border-l1, #d5d5db);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #5f6070);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.lockButton[aria-pressed="true"] { color: var(--dsw-alias-brand-primary, #3b6cf6); border-color: currentColor; }
+.result {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2, #f0f1f5);
+}
+.resultLabel { color: var(--dsw-alias-label-secondary, #5f6070); font-size: 12px; }
+.resultText { margin: 4px 0 0; line-height: 1.55; overflow-wrap: anywhere; }
+.footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.primary, .secondary {
+  padding: 7px 14px;
+  border-radius: 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.primary { border: 1px solid var(--dsw-alias-brand-primary, #3b6cf6); background: var(--dsw-alias-brand-primary, #3b6cf6); color: #fff; }
+.secondary { border: 1px solid var(--dsw-alias-border-l1, #d5d5db); background: transparent; color: inherit; }
