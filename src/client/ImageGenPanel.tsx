@@ -3842,6 +3842,14 @@ export function ImageGenPanel(props: {
     } catch (caught) { setError(errorMessage(caught)) } finally { setGalleryAdding(false) }
   }
 
+  const toggleGalleryGuestVisibility = async (entry: HistoryEntry): Promise<void> => {
+    if (galleryAdding) return
+    setGalleryAdding(true)
+    try {
+      setGallery(await api.gallerySetVisibility(entry.id, entry.guestVisible === false))
+    } catch (caught) { setError(errorMessage(caught)) } finally { setGalleryAdding(false) }
+  }
+
   const toggleGallerySelection = (id: string): void => {
     setSelectedGalleryIds(previous => {
       const next = new Set(previous)
@@ -5616,6 +5624,18 @@ export function ImageGenPanel(props: {
                           >
                             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
                             {tt('canvas.addToCanvas')}
+                          </button>
+                          <button
+                            type="button"
+                            className={css.galleryCardAction}
+                            data-gallery-guest-visibility=""
+                            data-guest-hidden={entry.guestVisible === false ? '' : undefined}
+                            disabled={galleryAdding}
+                            title={tt(entry.guestVisible === false ? 'gallery.guestShowHint' : 'gallery.guestHideHint')}
+                            onClick={(event) => { event.stopPropagation(); void toggleGalleryGuestVisibility(entry) }}
+                          >
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.8 8s2.4-3.8 6.2-3.8S14.2 8 14.2 8s-2.4 3.8-6.2 3.8S1.8 8 1.8 8Z" /><circle cx="8" cy="8" r="1.8" />{entry.guestVisible === false ? <path d="M3 3l10 10" /> : null}</svg>
+                            {tt(entry.guestVisible === false ? 'gallery.guestShow' : 'gallery.guestHide')}
                           </button>
                         </div>
                         <div className={css.galleryCardFooter}>

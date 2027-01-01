@@ -1,6 +1,6 @@
 import type { ImageGenKey } from './locales.ts'
 
-export type RepairPresetId = 'inpaint' | 'watermark' | 'old-photo'
+export type RepairPresetId = 'inpaint' | 'watermark' | 'old-photo' | 'cleanup' | 'enhance' | 'colorize'
 
 export interface RepairPreset {
   id: RepairPresetId
@@ -32,6 +32,27 @@ export const REPAIR_PRESETS: readonly RepairPreset[] = [
     labelKey: 'repair.preset.oldPhoto',
     descriptionKey: 'repair.preset.oldPhotoDesc',
     promptKey: 'repair.prompt.oldPhoto',
+    mask: false,
+  },
+  {
+    id: 'cleanup',
+    labelKey: 'repair.preset.cleanup',
+    descriptionKey: 'repair.preset.cleanupDesc',
+    promptKey: 'repair.prompt.cleanup',
+    mask: true,
+  },
+  {
+    id: 'enhance',
+    labelKey: 'repair.preset.enhance',
+    descriptionKey: 'repair.preset.enhanceDesc',
+    promptKey: 'repair.prompt.enhance',
+    mask: false,
+  },
+  {
+    id: 'colorize',
+    labelKey: 'repair.preset.colorize',
+    descriptionKey: 'repair.preset.colorizeDesc',
+    promptKey: 'repair.prompt.colorize',
     mask: false,
   },
 ] as const

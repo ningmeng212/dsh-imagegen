@@ -8,7 +8,7 @@ import test from 'node:test'
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imagegen-invite-routes-'))
 process.env.DSH_HOME = root
 const { makeRoutes } = await import('../lib/index.js')
-const { REMOTE_INVITE_API } = await import('../src/protocol.ts')
+const { AUDIT_API, GALLERY_API, REMOTE_INVITE_API } = await import('../src/protocol.ts')
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
 const galleryEntry = {
@@ -17,7 +17,7 @@ const galleryEntry = {
   images: [{ url: '/api/dsh-imagegen/gallery/image/a.png', mime: 'image/png', width: 1, height: 1 }],
 }
 
-function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry] } = {}) {
+function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry], galleryUpdateVisibility } = {}) {
   return makeRoutes({
     resolve: () => ({ apiUrl: '', apiKey: '' }),
     resolveChannels: () => ({ channels: [{ id: 'ch', name: 'Ch', preset: '', apiUrl: 'https://up.example/v1', apiKey: 'k', apiUrlFull: false, models: [{ alias: 'test-model', id: 'test-model' }] }], defaultChannelId: 'ch' }),
@@ -31,7 +31,8 @@ function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry] 
       append: async () => ({ entries: [], added: false }),
       remove: async () => [],
       clear: async () => [],
-      readImage: async file => file === 'a.png' ? { data: Buffer.from(png, 'base64'), mime: 'image/png' } : undefined,
+      readImage: async file => file === 'a.png' || file === 'b.png' ? { data: Buffer.from(png, 'base64'), mime: 'image/png' } : undefined,
+      ...galleryUpdateVisibility === undefined ? {} : { updateVisibility: galleryUpdateVisibility },
     },
     runtime: runtime ?? { run: async () => ({ images: [] }), queue: { setConcurrency() {} } },
   })
@@ -195,6 +196,63 @@ test('generate-scope guest gets a restricted text-only runtime request and no-ca
   // Guests cannot choose a channel; the host resolves the default one.
   assert.equal(captured.channelId, 'ch')
   assert.equal(captured.image, undefined)
+})
+
+test('guest portal hides guestVisible=false entries and guest generation is audited', async () => {
+  const runtime = { run: async () => ({ images: [{ b64: png, mime: 'image/png', width: 1, height: 1 }] }), queue: { setConcurrency() {} } }
+  const hidden = {
+    ...galleryEntry,
+    id: 'gallery-2',
+    title: '私密标题',
+    guestVisible: false,
+    images: [{ url: '/api/dsh-imagegen/gallery/image/b.png', mime: 'image/png', width: 1, height: 1 }],
+  }
+  const routes = fixture({ runtime, galleryList: [galleryEntry, hidden] })
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), { body: { name: '生成', scope: 'generate', ttlHours: 1, maxUses: 1 }, ...owner })
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '访客' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' })
+  assert.deepEqual(session.body.gallery.map(entry => entry.id), ['gallery-1'])
+  assert.equal(JSON.stringify(session.body).includes('私密标题'), false)
+
+  const generated = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { model: 'test-model', prompt: 'sunset', size: '1:1', quality: 'auto', n: 1 },
+    headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  assert.equal(generated.body.ok, true)
+  const audit = await invoke(routeOf(routes, AUDIT_API.list), { body: { limit: 20 }, ...owner })
+  const event = audit.body.events.find(item => item.action === 'invite.generate')
+  assert.ok(event)
+  assert.equal(event.actor, 'guest')
+  assert.match(event.detail, /device=访客/)
+  assert.match(event.detail, /model=test-model/)
+  assert.match(event.detail, /n=1/)
+})
+
+test('owner visibility toggle validates input and writes an audit event', async () => {
+  const calls = []
+  const routes = fixture({
+    galleryUpdateVisibility: async (id, visible) => {
+      calls.push([id, visible])
+      return [{ ...galleryEntry, ...visible ? {} : { guestVisible: false } }]
+    },
+  })
+  const ok = await invoke(routeOf(routes, GALLERY_API.visibility), { body: { id: 'gallery-1', visible: false } })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.ok, true)
+  assert.equal(ok.body.entries[0].guestVisible, false)
+  assert.deepEqual(calls, [['gallery-1', false]])
+
+  const bad = await invoke(routeOf(routes, GALLERY_API.visibility), { body: { id: 'gallery-1', visible: 'no' } })
+  assert.equal(bad.body.ok, false)
+  assert.equal(bad.body.code, 'bad-request')
+  assert.equal(calls.length, 1)
+
+  const audit = await invoke(routeOf(routes, AUDIT_API.list), { body: { limit: 20 } })
+  assert.ok(audit.body.events.some(event => event.action === 'gallery.visibility' && event.detail.includes('visible=false')))
 })
 
 test('remote portal and guest routes fail closed when profile remote access is read-only', async () => {

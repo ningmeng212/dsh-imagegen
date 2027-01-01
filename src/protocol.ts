@@ -607,6 +607,8 @@ export const GALLERY_API = {
   remove: '/api/dsh-imagegen/gallery/remove',
   clear: '/api/dsh-imagegen/gallery/clear',
   tags: '/api/dsh-imagegen/gallery/tags',
+  /** Toggle whether one gallery entry is visible in the invited guest portal. */
+  visibility: '/api/dsh-imagegen/gallery/visibility',
   folders: '/api/dsh-imagegen/gallery/folders',
   image: '/api/dsh-imagegen/gallery/image',
   /** Small JPEG cache for gallery card thumbnails. */
@@ -1982,6 +1984,8 @@ export interface HistoryEntry extends EcommerceTaskMeta, IterationMeta {
   tags?: string[]
   /** Gallery folder membership. Older and unfiled assets have no folder id. */
   folderId?: string
+  /** Whether invited guest devices may see this gallery entry. Absent means visible. */
+  guestVisible?: boolean
   /** Channel id snapshot (usage counters key by it for new entries). */
   channelId?: string
   /** Channel display name snapshot (survives channel deletion). */
@@ -1999,6 +2003,8 @@ export interface HistoryEntry extends EcommerceTaskMeta, IterationMeta {
 export interface HistoryEntryInput extends EcommerceTaskMeta, IterationMeta {
   refs?: GeneratedImage[]
   categoryId?: string
+  /** Whether invited guest devices may see this gallery entry. Absent means visible. */
+  guestVisible?: boolean
   id: string
   createdAt: number
   mode: GenerateMode

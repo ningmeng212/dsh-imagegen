@@ -87,6 +87,7 @@ interface StoredEntry {
   refName?: string
   tags?: string[]
   folderId?: string
+  guestVisible?: boolean
   channelId?: string
   channel?: string
   workflow?: 'ecommerce'
@@ -313,6 +314,7 @@ function isStoredEntry(value: unknown): value is StoredEntry {
     && (entry.projectName === undefined || typeof entry.projectName === 'string')
     && (entry.slotKey === undefined || typeof entry.slotKey === 'string')
     && (entry.slotLabel === undefined || typeof entry.slotLabel === 'string')
+    && (entry.guestVisible === undefined || typeof entry.guestVisible === 'boolean')
     && typeof entry.prompt === 'string'
     && Array.isArray(entry.images)
     && entry.images.every(image => {
@@ -358,6 +360,7 @@ function toWire(entry: StoredEntry): HistoryEntry {
     ...refName === undefined ? {} : { refName },
     ...entry.tags === undefined ? {} : { tags: entry.tags },
     ...entry.folderId === undefined ? {} : { folderId: entry.folderId },
+    ...entry.guestVisible === false ? { guestVisible: false } : {},
     ...entry.channel === undefined ? {} : { channel: entry.channel },
     ...entry.channelId === undefined ? {} : { channelId: entry.channelId },
     ...entry.workflow === undefined ? {} : { workflow: entry.workflow },
@@ -445,6 +448,7 @@ export async function appendGallery(input: HistoryEntryInput, placement?: Galler
       ...input.projectName === undefined ? {} : { projectName: input.projectName },
       ...input.slotKey === undefined ? {} : { slotKey: input.slotKey },
       ...input.slotLabel === undefined ? {} : { slotLabel: input.slotLabel },
+      ...input.guestVisible === false ? { guestVisible: false } : {},
       ...input.canvas === undefined ? {} : { canvas: input.canvas },
     }
     if (placement !== undefined) {
@@ -493,6 +497,19 @@ export async function updateGalleryTags(id: string, tags: string[]): Promise<His
     const index = await readIndex()
     const target = index.entries.find(entry => entry.id === id)
     if (target !== undefined) target.tags = normalizedTags(tags)
+    await writeIndex(index)
+    return index.entries.map(toWire)
+  })
+}
+
+/** Show or hide one gallery entry in the invited guest portal. */
+export async function updateGalleryVisibility(id: string, guestVisible: boolean): Promise<HistoryEntry[]> {
+  return mutateGallery(async () => {
+    const index = await readIndex()
+    const target = index.entries.find(entry => entry.id === id)
+    if (target === undefined) throw new GalleryFolderError('gallery-entry-missing', 'Gallery entry does not exist')
+    if (guestVisible) delete target.guestVisible
+    else target.guestVisible = false
     await writeIndex(index)
     return index.entries.map(toWire)
   })
