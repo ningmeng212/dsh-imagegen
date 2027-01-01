@@ -42,6 +42,7 @@ import { clearPromptHistory, listPromptHistory, recordPromptHistory, removePromp
 import { listRecipes, removeRecipe, saveRecipe } from './recipe-store.ts'
 import { RecipeValidationError } from './recipe.ts'
 import { computeStorageUsage } from './storage-usage.ts'
+import { BackupError, exportBackup, listBackupFiles, restoreBackupSource } from './backup.ts'
 import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
 import { legacyImportPreview, runLegacyImport, scanLegacyGallery } from './legacy-import.ts'
 import { downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
@@ -73,7 +74,7 @@ import { API_GATEWAY_API } from './protocol.ts'
 import { PLUGIN_VERSION } from './protocol.ts'
 import { handleMcpRequest } from './mcp-server.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -2913,6 +2914,52 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, usage: await computeStorageUsage() })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'storage-usage-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ------------------------------------------------ data backup / restore
+    {
+      kind: 'exact',
+      path: BACKUP_API.list,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        try {
+          writeJson(res, 200, { ok: true, files: await listBackupFiles() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof BackupError ? error.code : 'backup-list-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: BACKUP_API.export,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const scope: BackupScope = body?.scope === 'meta' ? 'meta' : 'full'
+        try {
+          writeJson(res, 200, { ok: true, result: await exportBackup(scope) })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof BackupError ? error.code : 'backup-export-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: BACKUP_API.restore,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const source = body?.source === 'download' ? 'download' : 'internal'
+        const name = typeof body?.name === 'string' ? body.name : ''
+        if (name === '') {
+          writeJson(res, 200, { ok: false, code: 'invalid-name', message: '备份文件名不能为空' })
+          return
+        }
+        try {
+          writeJson(res, 200, { ok: true, result: await restoreBackupSource(source, name) })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: error instanceof BackupError ? error.code : 'backup-restore-failed', message: messageOf(error) })
         }
       },
     },

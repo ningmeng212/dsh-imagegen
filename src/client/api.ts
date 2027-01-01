@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type DataFolderId, type DataFolderListing, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
+import { BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type BackupExportResult, type BackupFileInfo, type BackupRestoreResult, type BackupScope, type BackupSource, type DataFolderId, type DataFolderListing, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import { STORAGE_AUDIT_API, STORAGE_CLEAN_API, type StorageAudit, type StorageCleanAction, type StorageCleanResult } from '../protocol.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement, RemoteInviteCreateInput, RemoteInviteCreateResult, RemoteInviteDeviceUpdateInput, RemoteInviteOverview, RemoteInviteRevokeInput } from '../protocol.ts'
@@ -214,6 +214,32 @@ export class ImageGenApi {
   async storageUsage(): Promise<StorageUsage> {
     const response = await fetch(STORAGE_USAGE_API, { method: 'POST' })
     return (await readEnvelope<{ ok: true; usage: StorageUsage }>(response)).usage
+  }
+
+  /** List backup archives in the phone download folder and the plugin's backup folder. */
+  async backupList(): Promise<BackupFileInfo[]> {
+    const response = await fetch(BACKUP_API.list, { method: 'GET', cache: 'no-store' })
+    return (await readEnvelope<{ ok: true; files: BackupFileInfo[] }>(response)).files
+  }
+
+  /** Export user data as a ZIP archive and return where it was written. */
+  async backupExport(scope: BackupScope): Promise<BackupExportResult> {
+    const response = await fetch(BACKUP_API.export, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scope }),
+    })
+    return (await readEnvelope<{ ok: true; result: BackupExportResult }>(response)).result
+  }
+
+  /** Restore one listed backup, replacing current data after a pre-restore snapshot. */
+  async backupRestore(source: BackupSource, name: string): Promise<BackupRestoreResult> {
+    const response = await fetch(BACKUP_API.restore, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source, name }),
+    })
+    return (await readEnvelope<{ ok: true; result: BackupRestoreResult }>(response)).result
   }
 
   /** Inspect the legacy shanliuling/dsh-image-gen gallery mirror. */

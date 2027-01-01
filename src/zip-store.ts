@@ -20,10 +20,25 @@ const CRC_TABLE = (() => {
   return table
 })()
 
-export function crc32(data: Uint8Array): number {
-  let crc = 0xffffffff
-  for (let index = 0; index < data.length; index += 1) crc = CRC_TABLE[(crc ^ data[index]!) & 0xff]! ^ (crc >>> 8)
+/** Start an incremental CRC32 calculation (raw state). */
+export function crc32Init(): number {
+  return 0xffffffff
+}
+
+/** Fold one chunk into an incremental CRC32 calculation. */
+export function crc32Update(crc: number, data: Uint8Array): number {
+  let value = crc
+  for (let index = 0; index < data.length; index += 1) value = CRC_TABLE[(value ^ data[index]!) & 0xff]! ^ (value >>> 8)
+  return value
+}
+
+/** Finalize an incremental CRC32 calculation. */
+export function crc32Final(crc: number): number {
   return (crc ^ 0xffffffff) >>> 0
+}
+
+export function crc32(data: Uint8Array): number {
+  return crc32Final(crc32Update(crc32Init(), data))
 }
 
 function uniqueNames(entries: ZipStoreEntry[]): string[] {

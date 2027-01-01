@@ -431,6 +431,39 @@ export const DOWNLOAD_API = {
   save: '/api/dsh-imagegen/download/save',
 } as const
 
+/** Full data backup / migration / restore endpoints. */
+export const BACKUP_API = {
+  list: '/api/dsh-imagegen/backup/list',
+  export: '/api/dsh-imagegen/backup/export',
+  restore: '/api/dsh-imagegen/backup/restore',
+} as const
+
+export type BackupScope = 'full' | 'meta'
+export type BackupSource = 'download' | 'internal'
+
+export interface BackupFileInfo {
+  name: string
+  source: BackupSource
+  bytes: number
+  modifiedAt: number
+}
+
+export interface BackupExportResult {
+  file: BackupFileInfo
+  path: string
+  bytes: number
+  entries: number
+  scope: BackupScope
+}
+
+export interface BackupRestoreResult {
+  restored: number
+  skipped: number
+  scope: BackupScope
+  createdAt: string
+  preRestoreBackup?: string
+}
+
 /**
  * Generation diagnostics (#38): the retained record of upstream attempts, so a
  * failure can be explained after the fact instead of only being toasted once.

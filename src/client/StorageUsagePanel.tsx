@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { HardDrive, RefreshCw, Trash2 } from 'lucide-react'
+import { Archive, Download, HardDrive, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
 import type { ImageGenApi } from './api.ts'
 import { tt, errorMessage } from './helpers.ts'
-import type { StorageAudit, StorageCleanAction, StorageUsage, StorageUsageCategoryId } from '../protocol.ts'
+import type { BackupFileInfo, BackupScope, StorageAudit, StorageCleanAction, StorageUsage, StorageUsageCategoryId } from '../protocol.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
 import { DataFolderDialog } from './DataFolderDialog.tsx'
 import css from './storage-usage.module.css'
@@ -38,6 +38,11 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
   const [error, setError] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
   const [folderPath, setFolderPath] = useState<string | null>(null)
+  const [backups, setBackups] = useState<BackupFileInfo[]>([])
+  const [backupsLoading, setBackupsLoading] = useState(false)
+  const [backupBusy, setBackupBusy] = useState<BackupScope | 'restore' | null>(null)
+  const [backupMessage, setBackupMessage] = useState<string | null>(null)
+  const [backupError, setBackupError] = useState<string | null>(null)
 
   const load = async (): Promise<void> => {
     setLoading(true)
@@ -63,6 +68,60 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.api, expiredDays])
+
+  const loadBackups = async (): Promise<void> => {
+    setBackupsLoading(true)
+    try {
+      setBackups(await props.api.backupList())
+    } catch (caught) {
+      setBackupError(errorMessage(caught))
+    } finally {
+      setBackupsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadBackups()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.api])
+
+  const runBackup = async (scope: BackupScope): Promise<void> => {
+    if (backupBusy !== null) return
+    setBackupBusy(scope)
+    setBackupError(null)
+    setBackupMessage(null)
+    try {
+      const result = await props.api.backupExport(scope)
+      setBackupMessage(tt('backup.done', {
+        name: result.file.name,
+        size: formatBytes(result.bytes),
+        location: result.file.source === 'download' ? tt('backup.locationDownload') : tt('backup.locationInternal'),
+      }))
+      await loadBackups()
+      await load()
+    } catch (caught) {
+      setBackupError(tt('backup.failed', { message: errorMessage(caught) }))
+    } finally {
+      setBackupBusy(null)
+    }
+  }
+
+  const restoreBackup = async (file: BackupFileInfo): Promise<void> => {
+    if (backupBusy !== null) return
+    if (!window.confirm(tt('backup.restoreConfirm', { name: file.name }))) return
+    setBackupBusy('restore')
+    setBackupError(null)
+    setBackupMessage(null)
+    try {
+      const result = await props.api.backupRestore(file.source, file.name)
+      setBackupMessage(tt('backup.restoreDone', { count: result.restored, snapshot: result.preRestoreBackup ?? tt('backup.noSnapshot') }))
+      window.setTimeout(() => { window.location.reload() }, 1500)
+    } catch (caught) {
+      setBackupError(tt('backup.failed', { message: errorMessage(caught) }))
+    } finally {
+      setBackupBusy(null)
+    }
+  }
 
   const openFolder = async (): Promise<void> => {
     setOpening(true)
@@ -203,6 +262,63 @@ export function StorageUsagePanel(props: { api: ImageGenApi }) {
               {message !== null ? <p className={css.message} role="status">{message}</p> : null}
             </div>
           ) : null}
+          <div className={css.governance} data-storage-backup="">
+            <div className={css.governanceHead}>
+              <div className={css.title}><Archive size={15} aria-hidden="true" />{tt('backup.title')}</div>
+              <p className={css.hint}>{tt('backup.hint')}</p>
+            </div>
+            <div className={css.actionRow} data-backup-action="export-full">
+              <div className={css.actionText}>
+                <span className={css.actionLabel}>{tt('backup.exportFull')}</span>
+              </div>
+              <button type="button" className={css.actionButton} disabled={backupBusy !== null} onClick={() => { void runBackup('full') }}>
+                <Download size={14} aria-hidden="true" />
+                {backupBusy === 'full' ? tt('backup.exporting') : tt('backup.exportFull')}
+              </button>
+            </div>
+            <div className={css.actionRow} data-backup-action="export-meta">
+              <div className={css.actionText}>
+                <span className={css.actionLabel}>{tt('backup.exportMeta')}</span>
+                <span className={css.actionMeta}>{tt('backup.exportMetaHint')}</span>
+              </div>
+              <button type="button" className={css.actionButton} disabled={backupBusy !== null} onClick={() => { void runBackup('meta') }}>
+                <Upload size={14} aria-hidden="true" />
+                {backupBusy === 'meta' ? tt('backup.exporting') : tt('backup.exportMeta')}
+              </button>
+            </div>
+            <div className={css.actionRow} data-backup-action="list">
+              <div className={css.actionText}>
+                <span className={css.actionLabel}>{tt('backup.listTitle')}</span>
+                <span className={css.actionMeta}>
+                  {backupsLoading
+                    ? tt('backup.listLoading')
+                    : backups.length === 0
+                      ? tt('backup.listEmpty')
+                      : tt('backup.entries', { entries: backups.length, size: formatBytes(backups.reduce((sum, file) => sum + file.bytes, 0)) })}
+                </span>
+              </div>
+              <button type="button" className={css.button} disabled={backupsLoading || backupBusy !== null} onClick={() => { void loadBackups() }} title={tt('usage.refresh')} aria-label={tt('usage.refresh')}>
+                <RefreshCw size={14} aria-hidden="true" />
+              </button>
+            </div>
+            {backups.map(file => (
+              <div key={`${file.source}:${file.name}`} className={css.actionRow} data-backup-file={file.name}>
+                <div className={css.actionText}>
+                  <span className={css.actionLabel}>{file.name}</span>
+                  <span className={css.actionMeta}>
+                    {formatBytes(file.bytes)} · {file.source === 'download' ? tt('backup.sourceDownload') : tt('backup.sourceInternal')}
+                  </span>
+                </div>
+                <button type="button" className={css.actionButton} disabled={backupBusy !== null} onClick={() => { void restoreBackup(file) }}>
+                  <RotateCcw size={14} aria-hidden="true" />
+                  {backupBusy === 'restore' ? tt('backup.restoring') : tt('backup.restore')}
+                </button>
+              </div>
+            ))}
+            {backupError !== null ? <p className={css.error} role="alert">{backupError}</p> : null}
+            {backupMessage !== null ? <p className={css.message} role="status">{backupMessage}</p> : null}
+            <p className={css.hint}>{tt('backup.restoreNote')}</p>
+          </div>
         </>
       ) : null}
     </div>
