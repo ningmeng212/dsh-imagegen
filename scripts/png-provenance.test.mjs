@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { embedPngMetadata, imageProvenance, readPngMetadata } from '../src/client/png-metadata.ts'
+import { PLUGIN_VERSION } from '../src/protocol.ts'
 
 // 1x1 transparent PNG.
 const SOURCE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -57,6 +58,6 @@ test('imageProvenance keeps useful fields and omits blank values', () => {
   assert.equal(provenance.createdAt, '2027-01-01T00:00:00.000Z')
   assert.equal(provenance.revisedPrompt, '修订')
   assert.equal(provenance.durationMs, '1234')
-  assert.equal(provenance.version, '1.72.1')
+  assert.equal(provenance.version, PLUGIN_VERSION)
   assert.equal('channelId' in provenance, false)
 })
