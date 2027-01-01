@@ -43,6 +43,9 @@ p { margin:0 0 10px; }
 label { color:var(--muted); font-size:12px; }
 input, select, textarea { width:100%; background:#0d1117; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 10px; font:inherit; }
 textarea { min-height:92px; resize:vertical; }
+.ref { display:flex; gap:10px; align-items:center; margin-top:8px; }
+.ref img { width:72px; height:72px; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#010409; }
+.ref .meta { display:flex; flex-direction:column; gap:6px; align-items:flex-start; color:var(--muted); font-size:12px; }
 button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-weight:600; cursor:pointer; }
 button.secondary { background:#21262d; border:1px solid var(--line); }
 button:disabled { opacity:.55; cursor:default; }
@@ -113,6 +116,15 @@ button:disabled { opacity:.55; cursor:default; }
           <div class="field" style="max-width:120px"><label for="count">数量</label><select id="count"><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
         </div>
         <div class="field" style="margin-top:10px"><label for="prompt">提示词</label><textarea id="prompt" maxlength="4000" placeholder="描述你想生成的画面…"></textarea></div>
+        <div class="field" style="margin-top:10px"><label for="reference">参考图（可选，选择后进行图生图）</label><input id="reference" type="file" accept="image/*"></div>
+        <div id="reference-row" class="ref hidden">
+          <img id="reference-preview" alt="参考图预览">
+          <div class="meta">
+            <span id="reference-name"></span>
+            <button id="reference-clear" class="secondary" type="button">移除参考图</button>
+          </div>
+        </div>
+        <p id="reference-hint" class="notice hidden" style="margin-top:8px"></p>
         <div class="row" style="margin-top:10px">
           <button id="generate-button" type="submit">开始生成</button>
           <span id="generate-status" class="muted"></span>
@@ -166,7 +178,9 @@ button:disabled { opacity:.55; cursor:default; }
 (function () {
   var API = ${JSON.stringify(PORTAL_PATHS)};
   var PORTAL_SIZES = ['auto', '1:1', '3:4', '4:3', '9:16', '2:3', '3:2', '16:9', '21:9'];
-  var state = { session: null };
+  var MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
+  var MAX_REFERENCE_SIDE = 2048;
+  var state = { session: null, reference: null };
   var $ = function (id) { return document.getElementById(id); };
   function setText(el, text) { el.textContent = text == null ? '' : String(text); }
   function show(el, visible) { el.classList.toggle('hidden', !visible); }
@@ -181,6 +195,7 @@ button:disabled { opacity:.55; cursor:default; }
     return body;
   }
   function showLogin() {
+    resetReference();
     show($('login'), true); show($('session'), false); show($('signout'), false);
   }
   function showSession() {
@@ -211,6 +226,64 @@ button:disabled { opacity:.55; cursor:default; }
       if (value === selected) option.selected = true;
       select.appendChild(option);
     });
+  }
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('无法读取参考图')); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function loadImageElement(dataUrl) {
+    return new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onload = function () { resolve(image); };
+      image.onerror = function () { reject(new Error('参考图格式无效')); };
+      image.src = dataUrl;
+    });
+  }
+  async function prepareReference(file) {
+    if (!/^image\\//.test(file.type || '')) throw new Error('参考图必须是图片文件');
+    if (file.size > 25 * 1024 * 1024) throw new Error('参考图过大（上限 25MB）');
+    var dataUrl = await readFileAsDataUrl(file);
+    var image = await loadImageElement(dataUrl);
+    var width = image.naturalWidth || image.width;
+    var height = image.naturalHeight || image.height;
+    if (file.size <= 3.5 * 1024 * 1024 && Math.max(width, height) <= MAX_REFERENCE_SIDE) {
+      return { dataUrl: dataUrl, name: file.name || 'reference' };
+    }
+    var scale = Math.min(1, MAX_REFERENCE_SIDE / Math.max(width, height));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    var context = canvas.getContext('2d');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    var output = canvas.toDataURL('image/jpeg', 0.9);
+    if (output.length * 0.75 > MAX_REFERENCE_BYTES) throw new Error('参考图处理后仍超过 10MB');
+    return { dataUrl: output, name: file.name || 'reference' };
+  }
+  function resetReference() {
+    state.reference = null;
+    if ($('reference')) $('reference').value = '';
+    show($('reference-row'), false);
+    show($('reference-hint'), false);
+    setText($('reference-name'), '');
+  }
+  function updateReferenceHint() {
+    if (!state.reference || !state.session) { show($('reference-hint'), false); return; }
+    var editModels = state.session.editModels || [];
+    var supported = editModels.indexOf($('model').value) >= 0;
+    var hint = $('reference-hint');
+    if (supported) {
+      setText(hint, '已选择参考图：提交后使用图生图，提示词请描述要修改的内容。');
+    } else {
+      var alternatives = editModels.length > 0 ? '支持图生图的模型：' + editModels.join('、') : '当前没有支持图生图的可用模型';
+      setText(hint, '当前模型不支持图生图，请切换模型或移除参考图。' + alternatives);
+    }
+    show(hint, true);
   }
   function renderGallery(items) {
     var gallery = $('gallery');
@@ -268,6 +341,7 @@ button:disabled { opacity:.55; cursor:default; }
         fillSelect($('model'), session.models, session.models[0]);
         fillSelect($('size'), session.sizes, '1:1');
         fillSelect($('quality'), session.qualities, 'auto');
+        updateReferenceHint();
       }
       renderGallery(session.gallery || []);
       var hasImages = (session.gallery || []).some(function (entry) { return (entry.images || []).length > 0; });
@@ -370,18 +444,28 @@ button:disabled { opacity:.55; cursor:default; }
     var button = $('generate-button');
     var status = $('generate-status');
     setText($('generate-error'), '');
+    if (state.reference && state.session && (state.session.editModels || []).indexOf($('model').value) < 0) {
+      setText($('generate-error'), '当前模型不支持图生图，请切换模型或移除参考图');
+      return;
+    }
     button.disabled = true;
-    status.innerHTML = '<span class="spinner"></span> 生成中，请稍候…';
+    status.innerHTML = '<span class="spinner"></span> ' + (state.reference ? '图生图生成中，请稍候…' : '生成中，请稍候…');
     try {
+      var requestBody = {
+        model: $('model').value,
+        prompt: $('prompt').value,
+        size: $('size').value,
+        quality: $('quality').value,
+        n: Number($('count').value)
+      };
+      if (state.reference) {
+        requestBody.mode = 'edit';
+        requestBody.image = state.reference.dataUrl;
+        requestBody.refName = state.reference.name;
+      }
       var body = await request(API.generate, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: $('model').value,
-          prompt: $('prompt').value,
-          size: $('size').value,
-          quality: $('quality').value,
-          n: Number($('count').value)
-        })
+        body: JSON.stringify(requestBody)
       });
       renderGenerated(body.images || []);
       setText(status, '生成完成');
@@ -394,7 +478,29 @@ button:disabled { opacity:.55; cursor:default; }
   });
   $('signout').addEventListener('click', async function () {
     try { await fetch(API.signout, { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
+    resetReference();
     showLogin();
+  });
+  $('model').addEventListener('change', function () { updateReferenceHint(); });
+  $('reference').addEventListener('change', async function () {
+    setText($('generate-error'), '');
+    var file = $('reference').files && $('reference').files[0];
+    if (!file) { resetReference(); return; }
+    try {
+      var prepared = await prepareReference(file);
+      state.reference = prepared;
+      $('reference-preview').src = prepared.dataUrl;
+      setText($('reference-name'), prepared.name);
+      show($('reference-row'), true);
+      updateReferenceHint();
+    } catch (error) {
+      resetReference();
+      setText($('generate-error'), error.message || String(error));
+    }
+  });
+  $('reference-clear').addEventListener('click', function () {
+    resetReference();
+    setText($('generate-error'), '');
   });
   $('manage-create-form').addEventListener('submit', async function (event) {
     event.preventDefault();
