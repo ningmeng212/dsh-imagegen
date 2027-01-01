@@ -30,7 +30,7 @@ import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCatego
 import { sanitizeRefName } from './ref-name.ts'
 import type { CanvasPresence } from './canvas-presence.ts'
 import { imageDataRoot } from './image-storage-path.ts'
-import { appendGallery, clearGallery, emptyGalleryTrash, GalleryFolderError, listGallery, listGalleryContents, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryThumb, removeGallery, restoreGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryTags } from './gallery-store.ts'
+import { appendGallery, clearGallery, emptyGalleryTrash, GalleryFolderError, listGallery, listGalleryContents, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryThumb, removeGallery, restoreGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryTags, updateGalleryVisibility } from './gallery-store.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement, TrashedEntry } from './protocol.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
 import { buildFilePreview } from './file-preview.ts'
@@ -198,6 +198,7 @@ export interface ImageGenRoutesDeps {
     remove: (id: string) => Promise<HistoryEntry[]>
     clear: () => Promise<HistoryEntry[]>
     updateTags?: (id: string, tags: string[]) => Promise<HistoryEntry[]>
+    updateVisibility?: (id: string, guestVisible: boolean) => Promise<HistoryEntry[]>
     updateFolders?: (request: GalleryFolderAction) => Promise<GalleryContents>
     listTrash?: () => Promise<TrashedEntry[]>
     restoreTrash?: (ids: readonly string[]) => Promise<HistoryEntry[]>
@@ -701,6 +702,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     remove: removeGallery,
     clear: clearGallery,
     updateTags: updateGalleryTags,
+    updateVisibility: updateGalleryVisibility,
     updateFolders: updateGalleryFolders,
     listTrash: listGalleryTrash,
     restoreTrash: restoreGallery,
@@ -1039,6 +1041,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       const entries = await gallery.list()
       const projected: InvitePortalGalleryEntry[] = []
       for (const entry of entries) {
+        if (entry.guestVisible === false) continue
         const images = entry.images.flatMap((image, index) => {
           const file = imageFileFrom(image.url, GALLERY_API.image)
           if (file === undefined) return []
@@ -2070,6 +2073,26 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try { writeJson(res, 200, { ok: true, entries: await gallery.updateTags(id, tags) }) } catch (error) { writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) }) }
+      },
+    },
+    // --------------------------------------- gallery guest visibility
+    {
+      kind: 'exact',
+      path: GALLERY_API.visibility,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const id = typeof body?.id === 'string' ? body.id : ''
+        const visible = typeof body?.visible === 'boolean' ? body.visible : undefined
+        if (id === '' || visible === undefined || gallery.updateVisibility === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'gallery id and visible are required' })
+          return
+        }
+        try {
+          const entries = await gallery.updateVisibility(id, visible)
+          await audit(req, 'gallery.visibility', `id=${id} visible=${visible}`)
+          writeJson(res, 200, { ok: true, entries })
+        } catch (error) { writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) }) }
       },
     },
     // --------------------------------------------- gallery AI organize
@@ -3686,6 +3709,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         try {
           const result = await runtime.run(resolved.request)
+          await audit(req, 'invite.generate', `device=${guest.device.name || guest.device.id} model=${model} n=${n}`, 'guest')
           writeJson(res, 200, {
             ok: true,
             images: result.images.map(image => ({
@@ -3698,6 +3722,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           })
         } catch (error) {
           await refundRemoteDeviceQuota(guest.device.id).catch(() => undefined)
+          await audit(req, 'invite.generate', `device=${guest.device.name || guest.device.id} model=${model} failed=${messageOf(error)}`, 'guest')
           writeInviteError(res, 500, 'generate-failed', messageOf(error))
         }
       },

@@ -560,6 +560,11 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; entries: HistoryEntry[] }>(response)).entries
   }
 
+  async gallerySetVisibility(id: string, visible: boolean): Promise<HistoryEntry[]> {
+    const response = await fetch(GALLERY_API.visibility, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, visible }) })
+    return (await readEnvelope<{ ok: true; entries: HistoryEntry[] }>(response)).entries
+  }
+
   /** Ask the host's vision model to suggest tags for a few gallery entries. */
   async galleryOrganize(ids: string[], language: string): Promise<GalleryOrganizeResult & { entries: HistoryEntry[] }> {
     const response = await fetch(GALLERY_API.organize, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, language }) })
