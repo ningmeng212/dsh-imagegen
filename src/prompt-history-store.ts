@@ -44,6 +44,7 @@ async function readVersions(root: string): Promise<PromptVersion[]> {
       uses: Math.max(0, Math.trunc(row.uses)),
       ...row.model === undefined ? {} : { model: row.model },
       ...row.mode === undefined ? {} : { mode: row.mode },
+      ...row.favorite === true ? { favorite: true } : {},
     }))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
@@ -59,10 +60,25 @@ async function writeVersions(root: string, versions: PromptVersion[]): Promise<v
   await fs.rename(temp, target)
 }
 
+/** Favorites stay pinned on top; the rest sort by most recent use. */
+function sortVersions(versions: PromptVersion[]): PromptVersion[] {
+  return [...versions].sort((a, b) => {
+    const pinned = Number(b.favorite === true) - Number(a.favorite === true)
+    return pinned !== 0 ? pinned : b.lastUsedAt - a.lastUsedAt
+  })
+}
+
+/** Trim old versions without ever evicting a pinned favorite. */
+function trimVersions(versions: PromptVersion[]): PromptVersion[] {
+  const sorted = sortVersions(versions)
+  const favorites = sorted.filter(version => version.favorite === true)
+  const recent = sorted.filter(version => version.favorite !== true).slice(0, Math.max(0, PROMPT_HISTORY_LIMIT - favorites.length))
+  return sortVersions([...favorites, ...recent])
+}
+
 /** List prompt versions, most recently used first. */
 export async function listPromptHistory(root = imageDataRoot()): Promise<PromptVersion[]> {
-  const versions = await readVersions(root)
-  return versions.sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+  return sortVersions(await readVersions(root))
 }
 
 /** Record one prompt use (or manual save): deduplicates and promotes to top. */
@@ -92,11 +108,27 @@ export async function recordPromptHistory(input: PromptVersionInput, root = imag
         ...input.mode === undefined || input.mode === '' ? {} : { mode: input.mode },
       }
     }
-    const nextVersions = [next, ...versions.filter(version => version.id !== next.id)]
-      .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
-      .slice(0, PROMPT_HISTORY_LIMIT)
+    const nextVersions = trimVersions([next, ...versions.filter(version => version.id !== next.id)])
     await writeVersions(root, nextVersions)
     return nextVersions
+  })
+}
+
+/** Pin or unpin one saved prompt version. */
+export async function setPromptFavorite(id: string, favorite: boolean, root = imageDataRoot()): Promise<PromptVersion[]> {
+  if (id === '') return await listPromptHistory(root)
+  return await mutate(async () => {
+    const versions = await readVersions(root)
+    const next = trimVersions(versions.map(version => {
+      if (version.id !== id) return version
+      if (!favorite) {
+        const { favorite: _favorite, ...rest } = version
+        return rest
+      }
+      return { ...version, favorite: true }
+    }))
+    await writeVersions(root, next)
+    return next
   })
 }
 

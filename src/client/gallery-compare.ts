@@ -38,3 +38,55 @@ export function resolveCompareEntries(
   const second = entries.find(entry => entry.id === pair[1])
   return first === undefined || second === undefined ? undefined : [first, second]
 }
+
+/** Layout of the exported side-by-side compare image (CSS pixels). */
+export interface CompareCompositeLayout {
+  width: number
+  height: number
+  padding: number
+  gap: number
+  headerHeight: number
+  /** Destination rect of image A (left). */
+  first: { x: number; y: number; width: number; height: number }
+  /** Destination rect of image B (right). */
+  second: { x: number; y: number; width: number; height: number }
+}
+
+/** Max height of each image inside an exported compare composite. */
+export const COMPARE_COMPOSITE_MAX_HEIGHT = 1600
+const COMPARE_COMPOSITE_PADDING = 24
+const COMPARE_COMPOSITE_GAP = 24
+const COMPARE_COMPOSITE_HEADER = 48
+
+function positiveDimension(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 1
+}
+
+/**
+ * Compute a side-by-side composite layout: both images share the same height
+ * (capped), keep their aspect ratios, and get a header strip for the A/B
+ * labels. Images larger than the cap are scaled down, never cropped.
+ */
+export function compareCompositeLayout(
+  first: { width: number; height: number },
+  second: { width: number; height: number },
+): CompareCompositeLayout {
+  const firstWidth = positiveDimension(first.width)
+  const firstHeight = positiveDimension(first.height)
+  const secondWidth = positiveDimension(second.width)
+  const secondHeight = positiveDimension(second.height)
+  const height = Math.min(COMPARE_COMPOSITE_MAX_HEIGHT, Math.max(firstHeight, secondHeight))
+  const widthA = Math.max(1, Math.round(firstWidth * height / firstHeight))
+  const widthB = Math.max(1, Math.round(secondWidth * height / secondHeight))
+  const contentWidth = widthA + COMPARE_COMPOSITE_GAP + widthB
+  const imageY = COMPARE_COMPOSITE_PADDING + COMPARE_COMPOSITE_HEADER
+  return {
+    width: contentWidth + COMPARE_COMPOSITE_PADDING * 2,
+    height: imageY + height + COMPARE_COMPOSITE_PADDING,
+    padding: COMPARE_COMPOSITE_PADDING,
+    gap: COMPARE_COMPOSITE_GAP,
+    headerHeight: COMPARE_COMPOSITE_HEADER,
+    first: { x: COMPARE_COMPOSITE_PADDING, y: imageY, width: widthA, height },
+    second: { x: COMPARE_COMPOSITE_PADDING + widthA + COMPARE_COMPOSITE_GAP, y: imageY, width: widthB, height },
+  }
+}
