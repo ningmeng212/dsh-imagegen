@@ -13,6 +13,7 @@
  */
 
 import { DOWNLOAD_API, type GeneratedImage } from '../protocol.ts'
+import { embedPngMetadata, imageProvenance, type ProvenanceSource } from './png-metadata.ts'
 
 /** Fired after a host-side download attempt so the panel can show a toast. */
 export const DOWNLOAD_NOTICE_EVENT = 'dsh-imagegen:download-notice'
@@ -125,9 +126,17 @@ function browserDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => { URL.revokeObjectURL(url) }, 60_000)
 }
 
-/** Download the original bytes (never a re-encoded copy). */
-export function downloadImage(image: GeneratedImage, name: string): void {
-  downloadBlob(new Blob([bytesFromBase64(image.b64)], { type: image.mime }), `${name}.${extensionOf(image.mime)}`)
+/** Download the original bytes (never a re-encoded copy).
+ *
+ * PNG downloads carry the prompt and parameters in `dsh-imagegen.*` metadata
+ * chunks so the file stays self-describing; other formats pass through. */
+export function downloadImage(image: GeneratedImage, name: string, source?: ProvenanceSource): void {
+  const original = bytesFromBase64(image.b64)
+  const bytes = image.mime.toLowerCase().includes('png')
+    ? embedPngMetadata(original, imageProvenance(image, source))
+    : original
+  const copy = new Uint8Array(bytes)
+  downloadBlob(new Blob([copy.buffer], { type: image.mime }), `${name}.${extensionOf(image.mime)}`)
 }
 
 /**
@@ -136,10 +145,22 @@ export function downloadImage(image: GeneratedImage, name: string): void {
  * `data:` URL as a file, and a failed fetch can be surfaced instead of quietly
  * producing an empty download.
  */
-export async function downloadUrl(url: string, filename: string): Promise<void> {
+export async function downloadUrl(url: string, filename: string, source?: ProvenanceSource): Promise<void> {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`download failed: HTTP ${response.status}`)
-  downloadBlob(await response.blob(), filename)
+  const blob = await response.blob()
+  if (source === undefined) {
+    downloadBlob(blob, filename)
+    return
+  }
+  const isPng = (blob.type || '').toLowerCase().includes('png') || filename.toLowerCase().endsWith('.png')
+  if (!isPng) {
+    downloadBlob(blob, filename)
+    return
+  }
+  const stamped = embedPngMetadata(new Uint8Array(await blob.arrayBuffer()), imageProvenance(undefined, source))
+  const copy = new Uint8Array(stamped)
+  downloadBlob(new Blob([copy.buffer], { type: blob.type || 'image/png' }), filename)
 }
 
 /** File extension for a MIME type, for callers that build their own names. */

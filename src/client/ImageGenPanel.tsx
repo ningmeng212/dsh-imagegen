@@ -117,6 +117,7 @@ import { Select } from './Select.tsx'
 import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
 import { UsageCostDialog } from './UsageCostDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
+import { ImageMetadataDialog } from './ImageMetadataDialog.tsx'
 import { ImageExportDialog } from './ImageExportDialog.tsx'
 import { QueueDialog } from './QueueDialog.tsx'
 import { PromptMatrixDialog } from './PromptMatrixDialog.tsx'
@@ -907,6 +908,7 @@ export function ImageGenPanel(props: {
   const promptKeySet = useSecretSet(scope, 'promptApiKey')
   const shareConfigured = useSecretSet(scope, 'shareImgBBKey')
   const [shareImage, setShareImage] = useState<GeneratedImage | null>(null)
+  const [metadataTarget, setMetadataTarget] = useState<{ image: GeneratedImage; source?: GenerateRequest | HistoryEntry } | null>(null)
   const [statsOpen, setStatsOpen] = useState(false)
   const [costOpen, setCostOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
@@ -1161,7 +1163,8 @@ export function ImageGenPanel(props: {
           { id: 'reverse', label: tt('prompt.reverse.action'), onSelect: () => { openReversePrompt(image) } },
         ],
         [
-          { id: 'download', label: tt('download'), onSelect: () => { downloadImage(image, 'dsh-image') } },
+          { id: 'metadata', label: tt('metadata.view'), onSelect: () => { setImageMenu(null); setMetadataTarget({ image, source: request }) } },
+          { id: 'download', label: tt('download'), onSelect: () => { downloadImage(image, 'dsh-image', request) } },
           { id: 'export', label: tt('export.menu'), onSelect: () => { setImageMenu(null); setExportImage(image) } },
         ],
       ],
@@ -3884,7 +3887,7 @@ export function ImageGenPanel(props: {
     gallery.filter(entry => selectedGalleryIds.has(entry.id)).forEach((entry, index) => {
       const image = entry.images[0]
       if (image === undefined) return
-      void downloadUrl(image.url, `dsh-gallery-${index + 1}.${extensionOf(image.mime)}`).catch(caught => {
+      void downloadUrl(image.url, `dsh-gallery-${index + 1}.${extensionOf(image.mime)}`, entry).catch(caught => {
         setError(tt('gallery.exportZipFailed', { error: errorMessage(caught) }))
       })
     })
@@ -5866,7 +5869,7 @@ export function ImageGenPanel(props: {
                           data-result-download=""
                           aria-label={tt('download')}
                           title={tt('download')}
-                          onClick={(event) => { event.stopPropagation(); downloadImage(image, `dsh-image-${index + 1}`) }}
+                          onClick={(event) => { event.stopPropagation(); downloadImage(image, `dsh-image-${index + 1}`, viewingEntry ?? viewingGalleryEntry ?? undefined) }}
                         >
                           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 3v6.5" /><path d="M5.2 7.2 8 10l2.8-2.8" /><path d="M3.4 12.6h9.2" /></svg>
                         </button>
@@ -6088,7 +6091,7 @@ export function ImageGenPanel(props: {
                   <button
                     type="button"
                     className={css.lightboxDownload}
-                    onClick={() => downloadImage(previewImage, `dsh-image-${preview.index + 1}`)}
+                    onClick={() => downloadImage(previewImage, `dsh-image-${preview.index + 1}`, viewingEntry ?? viewingGalleryEntry ?? { prompt: preview.originalPrompts[preview.index] ?? '', model: previewImage.model })}
                   >
                     {tt('download')}
                   </button>
@@ -6240,6 +6243,18 @@ export function ImageGenPanel(props: {
         <GalleryCompareDialog left={galleryCompareEntries[0]} right={galleryCompareEntries[1]} onClose={() => { setGalleryCompareIds(null) }} />
       )}
       {complianceOpen ? <ComplianceDialog prompt={prompt} onChange={setPrompt} onClose={() => { setComplianceOpen(false) }} /> : null}
+      {metadataTarget !== null ? (
+        <ImageMetadataDialog
+          image={metadataTarget.image}
+          source={metadataTarget.source}
+          onApply={metadataTarget.source !== undefined && 'id' in metadataTarget.source ? () => {
+            const entry = metadataTarget.source as HistoryEntry
+            applyHistorySettings({ key: entry.id, kind: 'single', entries: [entry], models: [entry.model] })
+            setMetadataTarget(null)
+          } : undefined}
+          onClose={() => { setMetadataTarget(null) }}
+        />
+      ) : null}
       {brandKitOpen ? <BrandKitDialog onApply={kit => { setPrompt(current => appendBrandPrompt(current, kit)) }} onClose={() => { setBrandKitOpen(false) }} /> : null}
       {characterCardOpen ? (
         <CharacterCardDialog
