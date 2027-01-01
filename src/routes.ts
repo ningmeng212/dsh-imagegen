@@ -252,6 +252,8 @@ export interface ImageGenRoutesDeps {
     pptTasks?: () => Promise<CanvasSkillTask[]>
     /** Reverse-engineer a generation prompt from reference images (studio). */
     reversePrompt?: (request: ReversePromptRequest) => Promise<ReversePromptResult>
+    /** Suggest a few gallery tags for one image (vision model). */
+    tagImages?: (request: { images: Array<{ mime: string; data: Buffer }>; language?: string }) => Promise<string[]>
     task: (id: string) => CanvasSkillTask | undefined
     tasksOfCanvas: (canvasId: string) => CanvasSkillTask[]
     cancel: (id: string) => Promise<boolean>
@@ -1952,6 +1954,65 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try { writeJson(res, 200, { ok: true, entries: await gallery.updateTags(id, tags) }) } catch (error) { writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) }) }
+      },
+    },
+    // --------------------------------------------- gallery AI organize
+    {
+      kind: 'exact',
+      path: GALLERY_API.organize,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const rawIds = Array.isArray(body?.ids) ? body.ids : []
+        const ids = [...new Set(rawIds.filter((value): value is string => typeof value === 'string' && value !== ''))]
+        if (ids.length === 0) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'gallery id is required' })
+          return
+        }
+        const MAX_GALLERY_ORGANIZE_BATCH = 6
+        if (ids.length > MAX_GALLERY_ORGANIZE_BATCH) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: `一次最多整理 ${MAX_GALLERY_ORGANIZE_BATCH} 张图片` })
+          return
+        }
+        const tagImages = deps.skills?.tagImages
+        if (tagImages === undefined || gallery.updateTags === undefined) {
+          writeJson(res, 200, { ok: false, code: 'organize-unavailable', message: '当前宿主没有可用的视觉模型或图库写入接口' })
+          return
+        }
+        const language = typeof body?.language === 'string' ? body.language : undefined
+        let current: HistoryEntry[]
+        try { current = await gallery.list() } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) })
+          return
+        }
+        const byId = new Map(current.map(entry => [entry.id, entry]))
+        const updated: Array<{ id: string; tags: string[] }> = []
+        const failed: Array<{ id: string; message: string }> = []
+        for (const id of ids) {
+          const entry = byId.get(id)
+          const image = entry?.images[0]
+          if (entry === undefined || image === undefined) {
+            failed.push({ id, message: '图库条目不存在或没有图片' })
+            continue
+          }
+          const file = image.url.split('/').pop() ?? ''
+          const found = file === '' ? undefined : await gallery.readImage(decodeURIComponent(file))
+          if (found === undefined) {
+            failed.push({ id, message: '无法读取图库图片' })
+            continue
+          }
+          try {
+            const suggested = await tagImages({ images: [{ mime: found.mime, data: found.data }], ...(language === undefined ? {} : { language }) })
+            const merged = [...new Set([...(entry.tags ?? []), ...suggested])]
+            await gallery.updateTags(id, merged)
+            updated.push({ id, tags: merged })
+          } catch (error) {
+            failed.push({ id, message: messageOf(error) })
+          }
+        }
+        let entries: HistoryEntry[] = current
+        try { entries = await gallery.list() } catch { /* keep the pre-update list */ }
+        writeJson(res, 200, { ok: true, updated, failed, entries })
       },
     },
     // -------------------------------------------------- gallery folders

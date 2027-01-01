@@ -58,6 +58,7 @@ import { pptActivity, PptProgressMonitor } from './ppt-progress.ts'
 import { PYTHON_UTF8_ENV, runCommand } from './skill-config.ts'
 import { runDeckPipeline, type DeckPipelineResult } from './ppt-deck-pipeline.ts'
 import { acceptDeck, inspectDeck, type DeckRejection } from './ppt-deck-check.ts'
+import { parseModelTags } from './gallery-tags.ts'
 
 // ---------------------------------------------------------------- contracts
 
@@ -1098,6 +1099,40 @@ export class SkillRunner {
     const text = answer.trim()
     if (text === '') throw new Error(english ? 'the model returned an empty description' : '模型没有返回描述')
     return text
+  }
+
+  /** Suggest a small set of gallery tags for the images from the vision model. */
+  async tagImages(request: {
+    images: ReverseImage[]
+    language?: string
+  }): Promise<string[]> {
+    const t = this.translate(request.language)
+    const chat = this.backend.chat
+    if (chat === undefined) throw new Error(t('canvas.skills.noChat'))
+    if (this.options.chatReady?.() === false) throw new Error(t('prompt.reverse.needModel'))
+    if (request.images.length === 0) throw new Error(t('canvas.skills.needImage'))
+    const language = request.language ?? currentSkillLanguage()
+    const english = !(language.startsWith('zh') || language === '')
+    const images = request.images.slice(0, MAX_VISION_IMAGES).map(image => ({ mime: baseMime(image.mime), data: image.data }))
+    for (const image of images) {
+      if (!image.mime.startsWith('image/')) throw new Error(t('canvas.skills.needImage'))
+    }
+    const parts: SkillChatPart[] = [{
+      type: 'text',
+      text: english
+        ? `Suggest gallery tags for ${images.length === 1 ? 'this image' : `these ${images.length} images`}.`
+        : `请为这 ${images.length} 张图片生成图库标签。`,
+    }]
+    for (const image of images) {
+      parts.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data.toString('base64')}` } })
+    }
+    const system = english
+      ? 'You are a gallery curator. Output 4 to 8 short tags describing the visible subject, style, color palette and use case. Return only comma-separated tags on one line — no numbering, no explanation, no quotes.'
+      : '你是图库整理助手。请输出 4 到 8 个简短标签，概括画面主体、风格、色调和用途。只返回一行以逗号分隔的标签，不要编号、解释或引号。'
+    const answer = await chat.complete({ system, content: parts, temperature: 0.3 })
+    const tags = parseModelTags(answer)
+    if (tags.length === 0) throw new Error(english ? 'the model returned no tags' : '模型没有返回标签')
+    return tags
   }
 
   private async runBuiltinPolish(

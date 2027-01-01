@@ -64,6 +64,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ImageGenApi } from './api.ts'
 import { ImageGenApiError, TASK_ACTIVITY_EVENT } from './api.ts'
 import { activeImageGenLanguage, errorMessage, tt } from './helpers.ts'
+import { dhashImageUrl, galleryHashCacheKey, rankSimilarImages, readDhashCache, writeDhashCache } from './image-similarity.ts'
 import { sidebarModeOf } from './sidebar-mode.ts'
 import { renderMarkdown } from './markdown.tsx'
 import { openImageGenConfig } from './config-entry.tsx'
@@ -1339,6 +1340,14 @@ export function ImageGenPanel(props: {
   const [galleryTagEditInput, setGalleryTagEditInput] = useState('')
   const [selectedGalleryIds, setSelectedGalleryIds] = useState<Set<string>>(new Set())
   const [gallerySelecting, setGallerySelecting] = useState(false)
+  const [galleryOrganizing, setGalleryOrganizing] = useState(false)
+  const [gallerySimilarTarget, setGallerySimilarTarget] = useState<string | null>(null)
+  const [gallerySimilarOrder, setGallerySimilarOrder] = useState<string[] | null>(null)
+  const [gallerySimilarBusy, setGallerySimilarBusy] = useState(false)
+  useEffect(() => {
+    setGallerySimilarTarget(null)
+    setGallerySimilarOrder(null)
+  }, [galleryFolderFilter, galleryTagFilter, galleryQuery, galleryFilter, galleryRatio])
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyModelFilter, setHistoryModelFilter] = useState('all')
   const [historyRatioFilter, setHistoryRatioFilter] = useState('all')
@@ -1658,6 +1667,14 @@ export function ImageGenPanel(props: {
     .filter(entry => galleryQuery.trim() === '' || `${entry.prompt} ${entry.model} ${(entry.tags ?? []).join(' ')}`.toLocaleLowerCase().includes(galleryQuery.trim().toLocaleLowerCase()))
     .slice()
     .sort((a, b) => gallerySort === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)
+
+  const galleryById = useMemo(() => new Map(gallery.map(entry => [entry.id, entry])), [gallery])
+  const gallerySimilarTargetEntry = gallerySimilarTarget === null ? undefined : galleryById.get(gallerySimilarTarget)
+  const visibleGallery = gallerySimilarOrder === null
+    ? filteredGallery
+    : gallerySimilarOrder
+      .map(id => galleryById.get(id))
+      .filter((entry): entry is HistoryEntry => entry !== undefined)
 
   const galleryTagOptions = [...new Set(galleryInFolder.flatMap(entry => entry.tags ?? []))].sort((a, b) => a.localeCompare(b))
   const galleryModels = [...new Set([...imageModels, ...gallery.map(entry => entry.model)])]
@@ -3665,6 +3682,78 @@ export function ImageGenPanel(props: {
     } finally { setGalleryAdding(false) }
   }
 
+  const organizeGalleryWithAI = async (ids: string[] = [...selectedGalleryIds]): Promise<void> => {
+    if (galleryOrganizing || galleryAdding || ids.length === 0) return
+    setGalleryOrganizing(true)
+    let tagged = 0
+    let failed = 0
+    let firstFailure = ''
+    try {
+      const BATCH = 6
+      for (let index = 0; index < ids.length; index += BATCH) {
+        const batch = ids.slice(index, index + BATCH)
+        const result = await api.galleryOrganize(batch, activeImageGenLanguage())
+        setGallery(result.entries)
+        tagged += result.updated.length
+        failed += result.failed.length
+        if (firstFailure === '' && result.failed[0] !== undefined) firstFailure = result.failed[0].message
+      }
+      if (failed > 0) {
+        if (tagged === 0) setError(tt('gallery.aiOrganizeFailedWith', { error: firstFailure }))
+        else showGalleryMessage(tt('gallery.aiOrganizedPartial', { count: tagged, failed }))
+      } else {
+        showGalleryMessage(tt('gallery.aiOrganized', { count: tagged }))
+      }
+    } catch (caught) {
+      setError(tt('gallery.aiOrganizeFailedWith', { error: errorMessage(caught) }))
+      try { setGallery(await api.galleryList()) } catch { /* keep the last confirmed view */ }
+    } finally { setGalleryOrganizing(false) }
+  }
+
+  const clearGallerySimilar = (): void => {
+    setGallerySimilarTarget(null)
+    setGallerySimilarOrder(null)
+  }
+
+  const findSimilarGallery = async (entry: HistoryEntry): Promise<void> => {
+    if (gallerySimilarBusy) return
+    setGallerySimilarBusy(true)
+    try {
+      const cache = readDhashCache()
+      let cacheDirty = false
+      const hashes = new Map<string, string>()
+      const missing: Array<{ id: string; url: string; cacheKey: string }> = []
+      for (const candidate of gallery) {
+        const image = candidate.images[0]
+        if (image === undefined) continue
+        const cacheKey = galleryHashCacheKey(candidate.id, image)
+        const cached = cache[cacheKey]
+        if (cached !== undefined) { hashes.set(candidate.id, cached); continue }
+        missing.push({ id: candidate.id, url: image.thumbUrl ?? image.url, cacheKey })
+      }
+      const CONCURRENCY = 6
+      for (let index = 0; index < missing.length; index += CONCURRENCY) {
+        const chunk = missing.slice(index, index + CONCURRENCY)
+        const results = await Promise.all(chunk.map(item => dhashImageUrl(item.url)))
+        results.forEach((hash, offset) => {
+          const item = chunk[offset]!
+          if (hash === undefined) return
+          hashes.set(item.id, hash)
+          cache[item.cacheKey] = hash
+          cacheDirty = true
+        })
+      }
+      if (cacheDirty) writeDhashCache(cache)
+      const targetHash = hashes.get(entry.id)
+      if (targetHash === undefined) { setError(tt('gallery.similarFailed')); return }
+      const order = rankSimilarImages(targetHash, [...hashes].map(([id, hash]) => ({ id, hash })))
+      setGallerySimilarTarget(entry.id)
+      setGallerySimilarOrder(order.length > 0 ? order : [entry.id])
+    } catch (caught) {
+      setError(tt('gallery.similarFailedWith', { error: errorMessage(caught) }))
+    } finally { setGallerySimilarBusy(false) }
+  }
+
   const startEditingGalleryTags = (entry: HistoryEntry): void => {
     setEditingGalleryTagsId(entry.id)
     setGalleryTagEditInput((entry.tags ?? []).join(', '))
@@ -5326,7 +5415,7 @@ export function ImageGenPanel(props: {
                       </button>
                     </>}
                   </div>
-                  <span className={css.galleryCount}>{tt('gallery.count', { count: filteredGallery.length })}</span>
+                  <span className={css.galleryCount}>{tt('gallery.count', { count: visibleGallery.length })}</span>
                 </div>
                 <div className={css.galleryToolbarActions}>
                   <input className={css.gallerySearch} value={galleryQuery} onChange={event => { setGalleryQuery(event.target.value) }} placeholder={tt('gallery.search')} aria-label={tt('gallery.search')} />
@@ -5367,6 +5456,7 @@ export function ImageGenPanel(props: {
                   <strong>{tt('gallery.selected', { count: selectedGalleryIds.size })}</strong>
                   <input className={css.galleryTagInput} value={galleryTagInput} onChange={event => { setGalleryTagInput(event.target.value) }} placeholder={tt('gallery.tagsPlaceholder')} aria-label={tt('gallery.tagsPlaceholder')} />
                   <button type="button" className={css.galleryBulkButton} disabled={galleryAdding || galleryTagInput.trim() === ''} onClick={() => { void applyGalleryTags() }}>{tt('gallery.tagsApply')}</button>
+                  <button type="button" className={css.galleryBulkButton} data-gallery-ai-organize="" disabled={galleryAdding || galleryOrganizing} onClick={() => { void organizeGalleryWithAI() }}>{galleryOrganizing ? tt('gallery.aiOrganizing') : tt('gallery.aiOrganize')}</button>
                   <button type="button" className={css.galleryBulkButton} disabled={galleryAdding}
                     onClick={() => { setGalleryFolderDialog({ action: 'move', entryIds: [...selectedGalleryIds] }) }}>
                     {tt('gallery.folderMove')}
@@ -5378,11 +5468,17 @@ export function ImageGenPanel(props: {
                   <button type="button" className={css.gallerySelectionClear} onClick={clearGallerySelection}>{tt('gallery.selectionClear')}</button>
                 </section>
               ) : null}
-              {filteredGallery.length === 0 ? (
+              {gallerySimilarOrder !== null ? (
+                <section className={css.gallerySimilarBanner} data-gallery-similar-banner="" role="status">
+                  <span>{tt('gallery.similarBanner', { prompt: gallerySimilarTargetEntry?.prompt?.trim() || tt('gallery.untitled'), count: visibleGallery.length })}</span>
+                  <button type="button" className={css.gallerySimilarClear} onClick={clearGallerySimilar}>{tt('gallery.similarClear')}</button>
+                </section>
+              ) : null}
+              {visibleGallery.length === 0 ? (
                 <div className={css.historyEmpty}>{tt(galleryFolderFilter === null ? 'gallery.empty' : 'gallery.folderEmpty')}</div>
               ) : (
                 <div className={css.galleryMasonry} data-view={galleryView}>
-                  {filteredGallery.map(entry => {
+                  {visibleGallery.map(entry => {
                     const image = entry.images[0]
                     if (image === undefined) return null
                     return (
@@ -5396,6 +5492,17 @@ export function ImageGenPanel(props: {
                           <span className={css.galleryBadge}>{entry.mode === 'edit' ? tt('mode.edit') : tt('mode.text')}</span>
                         </button>
                         <div className={css.galleryCardActions}>
+                          <button
+                            type="button"
+                            className={css.galleryCardAction}
+                            data-gallery-find-similar=""
+                            disabled={gallerySimilarBusy || gallerySimilarTarget === entry.id}
+                            title={tt('gallery.similarHint')}
+                            onClick={(event) => { event.stopPropagation(); void findSimilarGallery(entry) }}
+                          >
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.3" /><path d="M10 10l3.8 3.8" /></svg>
+                            {gallerySimilarTarget === entry.id && gallerySimilarOrder !== null ? tt('gallery.similarActive') : tt('gallery.similar')}
+                          </button>
                           <button
                             type="button"
                             className={css.galleryCardAction}
