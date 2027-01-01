@@ -62,14 +62,14 @@ const thumbnail = 'data:image/png;base64,iVBORw0KGgo='
 test('builds and parses a complete share bundle with a checksum', () => {
   const bundle = buildShareBundle({ recipes: [recipe], brandKits: [kit], characterCards: [card], pluginVersion: '1.0.0', thumbnail }, 100)
   assert.equal(bundle.schema, 'dsh-imagegen-share-bundle')
-  assert.equal(bundle.version, 3)
+  assert.equal(bundle.version, 4)
   assert.equal(bundle.exportedAt, 100)
   assert.equal(bundle.pluginVersion, '1.0.0')
   assert.equal(bundle.thumbnail, thumbnail)
   assert.match(bundle.checksum, /^crc32-[0-9a-f]{8}$/)
   assert.equal(bundle.checksum, shareBundleChecksum({ ...bundle, checksum: undefined }))
   const parsed = parseShareBundle(shareBundleToJson(bundle), SHARE_BUNDLE_MAX_CHARS, 200)
-  assert.deepEqual(parsed.skipped, { recipes: 0, brandKits: 0, characterCards: 0, comfyWorkflows: 0 })
+  assert.deepEqual(parsed.skipped, { recipes: 0, brandKits: 0, characterCards: 0 })
   assert.equal(parsed.migratedFrom, undefined)
   assert.equal(parsed.bundle.checksum, bundle.checksum)
   assert.equal(parsed.bundle.recipes[0].name, 'Cat portrait')
@@ -90,12 +90,12 @@ test('parsing skips invalid entries and counts them', () => {
   })
   const parsed = parseShareBundle(input)
   assert.equal(parsed.migratedFrom, 1)
-  assert.equal(parsed.bundle.version, 3)
+  assert.equal(parsed.bundle.version, 4)
   assert.equal(parsed.bundle.recipes.length, 1)
   assert.equal(parsed.bundle.brandKits.length, 1)
   assert.equal(parsed.bundle.characterCards.length, 2)
   assert.deepEqual(parsed.bundle.characterCards[1].references, [])
-  assert.deepEqual(parsed.skipped, { recipes: 1, brandKits: 1, characterCards: 0, comfyWorkflows: 0 })
+  assert.deepEqual(parsed.skipped, { recipes: 1, brandKits: 1, characterCards: 0 })
 })
 
 test('migrates v1 bundles and rejects tampered or checksum-less v2 bundles', () => {
@@ -109,7 +109,7 @@ test('migrates v1 bundles and rejects tampered or checksum-less v2 bundles', () 
   })
   const migrated = parseShareBundle(v1, SHARE_BUNDLE_MAX_CHARS, 300)
   assert.equal(migrated.migratedFrom, 1)
-  assert.equal(migrated.bundle.version, 3)
+  assert.equal(migrated.bundle.version, 4)
   assert.match(migrated.bundle.checksum, /^crc32-[0-9a-f]{8}$/)
 
   const base = buildShareBundle({ recipes: [recipe], brandKits: [kit], characterCards: [card] })
@@ -126,9 +126,27 @@ test('migrates v1 bundles and rejects tampered or checksum-less v2 bundles', () 
   const legacyV2 = { ...legacyPayload, checksum: shareBundleChecksum(legacyPayload) }
   const migratedV2 = parseShareBundle(JSON.stringify(legacyV2))
   assert.equal(migratedV2.migratedFrom, 2)
-  assert.equal(migratedV2.bundle.version, 3)
-  assert.deepEqual(migratedV2.bundle.comfyWorkflows, [])
+  assert.equal(migratedV2.bundle.version, 4)
+  assert.equal('comfyWorkflows' in migratedV2.bundle, false)
   assert.equal(migratedV2.bundle.recipes[0].name, 'Cat portrait')
+
+  const legacyV3Payload = {
+    schema: base.schema,
+    version: 3,
+    exportedAt: base.exportedAt,
+    ...(base.pluginVersion === undefined ? {} : { pluginVersion: base.pluginVersion }),
+    ...(base.thumbnail === undefined ? {} : { thumbnail: base.thumbnail }),
+    recipes: base.recipes,
+    brandKits: base.brandKits,
+    characterCards: base.characterCards,
+    comfyWorkflows: [{ id: 'old-workflow', name: 'Old workflow', workflow: '{}', updatedAt: 1 }],
+  }
+  const legacyV3 = { ...legacyV3Payload, checksum: shareBundleChecksum(legacyV3Payload) }
+  const migratedV3 = parseShareBundle(JSON.stringify(legacyV3))
+  assert.equal(migratedV3.migratedFrom, 3)
+  assert.equal(migratedV3.bundle.version, 4)
+  assert.equal('comfyWorkflows' in migratedV3.bundle, false)
+  assert.equal(migratedV3.bundle.recipes[0].name, 'Cat portrait')
 
   const bundle = buildShareBundle({ recipes: [recipe], brandKits: [], characterCards: [] })
   const tampered = { ...bundle, recipes: [{ ...recipe, prompt: 'a dog' }] }
@@ -141,7 +159,7 @@ test('migrates v1 bundles and rejects tampered or checksum-less v2 bundles', () 
     () => parseShareBundle(JSON.stringify(withoutChecksum)),
     error => error instanceof ShareBundleError && error.code === 'checksum-missing',
   )
-  assert.throws(() => parseShareBundle(JSON.stringify({ ...bundle, version: 4 })), error => error instanceof ShareBundleError && error.code === 'invalid-bundle')
+  assert.throws(() => parseShareBundle(JSON.stringify({ ...bundle, version: 5 })), error => error instanceof ShareBundleError && error.code === 'invalid-bundle')
   assert.throws(() => parseShareBundle('not json'), error => error instanceof ShareBundleError && error.code === 'invalid-json')
   assert.throws(() => parseShareBundle(JSON.stringify({ schema: 'other', version: 1 })), error => error instanceof ShareBundleError && error.code === 'invalid-bundle')
   assert.throws(() => parseShareBundle('x', 0), error => error instanceof ShareBundleError && error.code === 'too-large')

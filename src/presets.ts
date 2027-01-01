@@ -105,14 +105,6 @@ export const IMAGE_PRESETS: PresetProvider[] = [
     ],
   },
   {
-    id: 'stable-diffusion-webui',
-    name: 'Stable Diffusion WebUI（本地）',
-    apiUrl: 'http://127.0.0.1:7860',
-    hint: '本地 A1111 / Forge SD WebUI：自动检测模型，支持文生图与单张参考图图生图，无需 API Key',
-    models: [],
-    protocol: 'sdwebui',
-  },
-  {
     id: 'chatgpt-subscription',
     name: 'ChatGPT 订阅（实验）',
     apiUrl: '',

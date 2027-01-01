@@ -36,6 +36,6 @@ test('empty API-key channel fails image preflight', () => {
   assert.throws(() => ensureAgentImageConfigured(config({ auth: 'api-key' })), { code: 'image-api-not-configured' })
 })
 
-test('local SD WebUI channel without a key passes image preflight', () => {
-  assert.doesNotThrow(() => ensureAgentImageConfigured(config({ auth: 'api-key', apiUrl: 'http://127.0.0.1:7860', apiKey: '', protocol: 'sdwebui' })))
+test('legacy local protocol without a key fails image preflight', () => {
+  assert.throws(() => ensureAgentImageConfigured(config({ auth: 'api-key', apiUrl: 'http://127.0.0.1:7860', apiKey: '', protocol: 'sdwebui' })), { code: 'image-api-not-configured' })
 })

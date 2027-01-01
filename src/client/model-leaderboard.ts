@@ -30,7 +30,7 @@ function modelKey(entry: Pick<HistoryEntry, 'model'>): string {
 }
 
 /**
- * Rank local models by gallery adoption, then output volume. Everything is
+ * Rank models by gallery adoption, then output volume. Everything is
  * computed from the history and gallery entries already loaded in the browser:
  * no upstream call and no stored counters.
  */

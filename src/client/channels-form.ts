@@ -28,8 +28,6 @@ export interface ChannelDraft {
   watermark?: boolean
   promptExtend?: boolean
   extraBody?: ChannelConfig['extraBody']
-  /** Optional ComfyUI API-format workflow JSON for local ComfyUI channels. */
-  comfyWorkflow?: string
   protocol?: ChannelProtocolPreference
   auth?: 'api-key' | 'subscription'
   subscription?: SubscriptionProvider
@@ -106,7 +104,6 @@ function stripChannel(channel: ChannelDraft): ChannelDraft {
     watermark: channel.watermark !== false,
     promptExtend: channel.promptExtend !== false,
     ...(channel.extraBody === undefined || Object.keys(channel.extraBody).length === 0 ? {} : { extraBody: channel.extraBody }),
-    ...channel.comfyWorkflow === undefined || channel.comfyWorkflow.trim() === '' ? {} : { comfyWorkflow: channel.comfyWorkflow.trim() },
     ...channel.protocol === undefined ? {} : { protocol: channel.protocol },
     ...channel.auth === undefined ? {} : { auth: channel.auth },
     ...channel.subscription === undefined ? {} : { subscription: channel.subscription },
@@ -307,7 +304,7 @@ export class ChannelsForm {
 
 /** Project a stored channel into a draft (secrets never travel in channels). */
 function toDraft(channel: ChannelConfig): ChannelDraft {
-  return { id: channel.id, preset: channel.preset, name: channel.name, apiUrl: channel.apiUrl, apiUrlFull: channel.apiUrlFull === true, ...(channel.editViaGenerations === true ? { editViaGenerations: true } : {}), watermark: channel.watermark !== false, promptExtend: channel.promptExtend !== false, ...(channel.extraBody === undefined || Object.keys(channel.extraBody).length === 0 ? {} : { extraBody: channel.extraBody }), ...channel.comfyWorkflow === undefined || channel.comfyWorkflow.trim() === '' ? {} : { comfyWorkflow: channel.comfyWorkflow.trim() }, ...channel.protocol === undefined ? {} : { protocol: channel.protocol }, ...channel.auth === undefined ? {} : { auth: channel.auth }, ...channel.subscription === undefined ? {} : { subscription: channel.subscription }, models: channel.models.map(model => ({ ...model })) }
+  return { id: channel.id, preset: channel.preset, name: channel.name, apiUrl: channel.apiUrl, apiUrlFull: channel.apiUrlFull === true, ...(channel.editViaGenerations === true ? { editViaGenerations: true } : {}), watermark: channel.watermark !== false, promptExtend: channel.promptExtend !== false, ...(channel.extraBody === undefined || Object.keys(channel.extraBody).length === 0 ? {} : { extraBody: channel.extraBody }), ...channel.protocol === undefined ? {} : { protocol: channel.protocol }, ...channel.auth === undefined ? {} : { auth: channel.auth }, ...channel.subscription === undefined ? {} : { subscription: channel.subscription }, models: channel.models.map(model => ({ ...model })) }
 }
 
 /** The scope's current channels value (a plain array), for change detection. */

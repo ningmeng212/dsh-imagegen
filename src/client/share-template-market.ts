@@ -1,8 +1,8 @@
 /**
  * Curated resource template market.
  *
- * Each pack is a normal share bundle (recipes + brand kit + character cards +
- * ComfyUI workflows), so "one-click apply" reuses the exact import planner, conflict
+ * Each pack is a normal share bundle (recipes + brand kit + character cards),
+ * so "one-click apply" reuses the exact import planner, conflict
  * handling, checksum and storage paths used by the export/import panel. The
  * catalog is bundled with the plugin: there is no remote marketplace endpoint
  * and applying a pack never sends prompts or local resources anywhere.
@@ -12,11 +12,9 @@ import { PLUGIN_VERSION } from '../protocol.ts'
 import { buildShareBundle, type ShareBundle } from './share-bundle.ts'
 import type { BrandKit } from './brand-kit.ts'
 import type { CharacterCard } from './character-card.ts'
-import type { ComfyWorkflowTemplate } from './comfy-workflow-library.ts'
 import { GENERATION_QUALITIES, GENERATION_SIZES } from './generation-settings.ts'
-import { COMFYUI_WORKFLOW_PRESETS } from '../comfyui.ts'
 
-export const SHARE_TEMPLATE_CATEGORIES = ['ecommerce', 'social', 'character', 'brand', 'illustration', 'workflow', 'custom'] as const
+export const SHARE_TEMPLATE_CATEGORIES = ['ecommerce', 'social', 'character', 'brand', 'illustration', 'custom'] as const
 export type ShareTemplateCategory = typeof SHARE_TEMPLATE_CATEGORIES[number]
 export type ShareTemplateFilter = 'all' | ShareTemplateCategory
 
@@ -83,7 +81,6 @@ function pack(
   recipes: ImageRecipe[],
   brandKits: BrandKit[] = [],
   characterCards: CharacterCard[] = [],
-  comfyWorkflows: ComfyWorkflowTemplate[] = [],
 ): ShareTemplatePack {
   return {
     id,
@@ -96,7 +93,6 @@ function pack(
       recipes,
       brandKits,
       characterCards,
-      comfyWorkflows,
       exportedAt: MARKET_TIMESTAMP,
       pluginVersion: PLUGIN_VERSION,
     }, MARKET_TIMESTAMP),
@@ -177,24 +173,6 @@ export const SHARE_TEMPLATE_PACKS: readonly ShareTemplatePack[] = [
     ],
     [kit('market-kit-storybook-warmth', 'Storybook Warmth', "hand-painted children's storybook illustration, soft gouache texture, warm light, whimsical details", 'gentle, imaginative, reassuring', ['#F7D6A3', '#8DB596', '#F2A7A0', '#4B3F72'], ['Quicksand', 'Noto Sans SC'])],
   ),
-  pack(
-    'market-comfyui-workflows',
-    'workflow',
-    'shareMarket.pack.workflows.title',
-    'shareMarket.pack.workflows.desc',
-    'linear-gradient(135deg, #d8f3dc 0%, #52b788 48%, #1b4332 100%)',
-    '',
-    [],
-    [],
-    [],
-    COMFYUI_WORKFLOW_PRESETS.map(preset => ({
-      id: `market-workflow-${preset.id}`,
-      name: `ComfyUI ${preset.id}`,
-      description: preset.id === 'upscale' ? 'Basic upscale workflow (denoise 0.35)' : `Basic ${preset.id} workflow`,
-      workflow: preset.template,
-      updatedAt: MARKET_TIMESTAMP,
-    })),
-  ),
 ]
 
 export function shareTemplatePackTitle(pack: ShareTemplatePack, localize: (key: string) => string = key => key): string {
@@ -206,24 +184,21 @@ export function shareTemplatePackDescription(pack: ShareTemplatePack, localize: 
 }
 
 /**
- * Turn an imported share bundle into a one-off custom template pack. A recipe
- * is preferred as the primary recipe; workflow-only bundles are accepted so
- * they can still add ComfyUI workflow templates to the local library.
+ * Turn an imported share bundle into a one-off custom template pack when it
+ * carries at least one recipe, brand kit or character card.
  */
 export function templatePackFromBundle(
   bundle: ShareBundle,
   options: { title?: string; description?: string; accent?: string } = {},
 ): ShareTemplatePack | undefined {
   const primary = bundle.recipes[0]
-  const firstWorkflow = bundle.comfyWorkflows[0]
-  if (primary === undefined && firstWorkflow === undefined) return undefined
-  const title = options.title?.trim() || primary?.name.trim() || firstWorkflow?.name.trim() || 'Custom template'
+  if (primary === undefined && bundle.brandKits.length === 0 && bundle.characterCards.length === 0) return undefined
+  const title = options.title?.trim() || primary?.name.trim() || bundle.brandKits[0]?.name.trim() || bundle.characterCards[0]?.name.trim() || 'Custom template'
   const description = options.description?.trim()
     || primary?.prompt.trim().replace(/\s+/g, ' ').slice(0, 160)
-    || firstWorkflow?.description.trim()
-    || 'Custom ComfyUI workflow pack'
+    || 'Custom shared template pack'
   return {
-    id: `custom-${(bundle.checksum || primary?.id || firstWorkflow?.id || 'bundle').slice(0, 16)}`,
+    id: `custom-${(bundle.checksum || primary?.id || 'bundle').slice(0, 16)}`,
     category: 'custom',
     title,
     description,
@@ -256,19 +231,17 @@ export function filterShareTemplatePacks(
       ...pack.bundle.recipes.map(item => item.name),
       ...pack.bundle.brandKits.map(item => item.name),
       ...pack.bundle.characterCards.map(item => `${item.name} ${item.description}`),
-      ...pack.bundle.comfyWorkflows.map(item => `${item.name} ${item.description}`),
     ].join('\n').toLowerCase()
     return haystack.includes(needle)
   })
 }
 
 /** Defensive check used by tests and the catalog itself. */
-export function templatePackSummary(pack: ShareTemplatePack): { recipes: number; kits: number; cards: number; workflows: number } {
+export function templatePackSummary(pack: ShareTemplatePack): { recipes: number; kits: number; cards: number } {
   return {
     recipes: pack.bundle.recipes.length,
     kits: pack.bundle.brandKits.length,
     cards: pack.bundle.characterCards.length,
-    workflows: pack.bundle.comfyWorkflows.length,
   }
 }
 

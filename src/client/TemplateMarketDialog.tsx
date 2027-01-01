@@ -8,7 +8,6 @@ import type { ImageGenKey } from './locales.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
 import { loadBrandKits, saveBrandKits, type BrandKit } from './brand-kit.ts'
 import { loadCharacterCards, saveCharacterCards } from './character-card.ts'
-import { loadComfyWorkflowLibrary, saveComfyWorkflowLibrary } from './comfy-workflow-library.ts'
 import { downloadBlob } from './result-board.ts'
 import {
   SHARE_BUNDLE_URL_MAX_CHARS,
@@ -90,7 +89,6 @@ function packResourceNames(pack: ShareTemplatePack): string[] {
     ...pack.bundle.recipes.map(recipe => recipe.name),
     ...pack.bundle.brandKits.map(kit => kit.name),
     ...pack.bundle.characterCards.map(card => card.name),
-    ...pack.bundle.comfyWorkflows.map(item => item.name),
   ]
 }
 
@@ -164,7 +162,6 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
         recipes: await api.recipes(),
         brandKits: loadBrandKits(window.localStorage),
         characterCards: loadCharacterCards(window.localStorage),
-        comfyWorkflows: loadComfyWorkflowLibrary(window.localStorage),
       }
       const plan = planShareBundleImport(existing, pack.bundle, 'skip')
       let recipes = existing.recipes
@@ -174,11 +171,10 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
       if (!saveCharacterCards(window.localStorage, plan.characterCards.merged)) {
         throw new Error(tt('shareBundle.saveCharacterCardsFailed'))
       }
-      saveComfyWorkflowLibrary(window.localStorage, plan.comfyWorkflows.merged)
       if (pack.primaryRecipeName === '') {
-        const created = plan.recipes.creates.length + plan.brandKits.additions + plan.characterCards.additions + plan.comfyWorkflows.additions
-        const updated = plan.recipes.updates.length + plan.brandKits.updates + plan.characterCards.updates + plan.comfyWorkflows.updates
-        setNotice(tt('shareMarket.appliedWorkflows', { name: packTitle(pack), created, updated }))
+        const created = plan.recipes.creates.length + plan.brandKits.additions + plan.characterCards.additions
+        const updated = plan.recipes.updates.length + plan.brandKits.updates + plan.characterCards.updates
+        setNotice(tt('shareMarket.appliedResources', { name: packTitle(pack), created, updated }))
         return true
       }
       const primaryTemplate = pack.bundle.recipes.find(recipe => recipe.name === pack.primaryRecipeName)
@@ -194,8 +190,8 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
       const kit = kitTemplate === undefined
         ? undefined
         : plan.brandKits.merged.find(item => item.id === kitTemplate.id) ?? kitTemplate
-      const created = plan.recipes.creates.length + plan.brandKits.additions + plan.characterCards.additions + plan.comfyWorkflows.additions
-      const updated = plan.recipes.updates.length + plan.brandKits.updates + plan.characterCards.updates + plan.comfyWorkflows.updates
+      const created = plan.recipes.creates.length + plan.brandKits.additions + plan.characterCards.additions
+      const updated = plan.recipes.updates.length + plan.brandKits.updates + plan.characterCards.updates
       const notice = tt('shareMarket.applied', {
         name: packTitle(pack),
         recipe: primary.name,
@@ -259,14 +255,13 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
       const recipes = await api.recipes()
       const brandKits = loadBrandKits(window.localStorage)
       const characterCards = loadCharacterCards(window.localStorage)
-      const comfyWorkflows = loadComfyWorkflowLibrary(window.localStorage)
-      if (recipes.length === 0 && brandKits.length === 0 && characterCards.length === 0 && comfyWorkflows.length === 0) {
+      if (recipes.length === 0 && brandKits.length === 0 && characterCards.length === 0) {
         setError(tt('shareMarket.exportEmpty'))
         return
       }
-      const bundle = buildShareBundle({ recipes, brandKits, characterCards, comfyWorkflows, pluginVersion: PLUGIN_VERSION })
+      const bundle = buildShareBundle({ recipes, brandKits, characterCards, pluginVersion: PLUGIN_VERSION })
       downloadBlob(new Blob([shareBundleToJson(bundle)], { type: 'application/json' }), `dsh-imagegen-template-${bundle.checksum.slice(0, 8)}.json`)
-      setNotice(tt('shareMarket.exported', { recipes: recipes.length, kits: brandKits.length, cards: characterCards.length, workflows: comfyWorkflows.length }))
+      setNotice(tt('shareMarket.exported', { recipes: recipes.length, kits: brandKits.length, cards: characterCards.length }))
     } catch (caught) {
       setError(tt('shareMarket.exportFailed', { error: errorMessage(caught) }))
     } finally {
@@ -601,7 +596,6 @@ export function TemplateMarketDialog({ api, onApply, onClose }: TemplateMarketDi
                           recipes: summary.recipes,
                           kits: summary.kits,
                           cards: summary.cards,
-                          workflows: summary.workflows,
                         })}
                       </p>
                       <p className={css.names} title={names.join(' · ')}>{names.join(' · ')}</p>
