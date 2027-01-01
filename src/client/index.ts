@@ -31,6 +31,7 @@ import { ImageGenPluginsTab } from './PluginsTab.tsx'
 import { IMAGE_GEN_SECTION_ID, OPEN_IMAGE_GEN_CONFIG_EVENT } from './config-entry.tsx'
 import { bindImageGenScope, type ImageGenScope } from './settings-scope.ts'
 import { createSessionSelection } from './session-selection.ts'
+import { initializeAccessibilityPreferences } from './accessibility.ts'
 import { registerImageToolviews, type ImageToolViewOwnerProps } from './image-toolview.tsx'
 import type { ConversationService } from './conversation-sync.ts'
 import { CLIENT_BOOT_API, PLUGIN_VERSION } from '../protocol.ts'
@@ -371,6 +372,7 @@ export function apply(ctx: ClientContext): void {
   const mountUi = (): void => {
     if (uiLeaseReleased) return
     if (uiDisposer !== undefined) return
+    initializeAccessibilityPreferences()
     const controller = new ImageGenController()
     const api = new ImageGenApi()
     const sessions = ctx.get('sessions') as ISessions | undefined

@@ -2279,6 +2279,15 @@ export const zh = {
   'audit.source.gateway': 'API 网关',
   'audit.source.guest': '邀请访客',
   'audit.source.agent': '智能体',
+  'a11y.title': '无障碍与显示',
+  'a11y.hint': '偏好只保存在本机浏览器，立即生效并在之后打开页面时继续使用；不需要保存配置。',
+  'a11y.reducedMotion': '减少动画',
+  'a11y.reducedMotionHint': '关闭界面过渡与动画，适合对动态效果敏感的用户。',
+  'a11y.largeText': '大字号',
+  'a11y.largeTextHint': '放大生图面板、历史侧栏与设置中的文字和控件。',
+  'a11y.highContrast': '高对比度',
+  'a11y.highContrastHint': '加深弱化文字与边框，并强化键盘焦点轮廓。',
+  'a11y.reset': '恢复默认',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -4544,6 +4553,15 @@ export const en: Record<keyof typeof zh, string> = {
   'audit.source.gateway': 'API gateway',
   'audit.source.guest': 'Invited guest',
   'audit.source.agent': 'Agent',
+  'a11y.title': 'Accessibility & display',
+  'a11y.hint': 'Saved only in this browser, applied immediately and kept for future visits; no configuration save needed.',
+  'a11y.reducedMotion': 'Reduce motion',
+  'a11y.reducedMotionHint': 'Disable transitions and animations; useful when motion is distracting.',
+  'a11y.largeText': 'Large text',
+  'a11y.largeTextHint': 'Enlarge text and controls in the studio, history sidebar and settings.',
+  'a11y.highContrast': 'High contrast',
+  'a11y.highContrastHint': 'Strengthen dimmed text, borders and keyboard focus outlines.',
+  'a11y.reset': 'Reset',
 }
 
 /** Locale key union. */
@@ -6811,4 +6829,13 @@ export const ru: Record<keyof typeof zh, string> = {
   'audit.source.gateway': 'API-шлюз',
   'audit.source.guest': 'Приглашённый гость',
   'audit.source.agent': 'Агент',
+  'a11y.title': 'Специальные возможности и отображение',
+  'a11y.hint': 'Настройки хранятся только в этом браузере, применяются сразу и сохраняются для следующих открытий; сохранять конфигурацию не нужно.',
+  'a11y.reducedMotion': 'Уменьшить движение',
+  'a11y.reducedMotionHint': 'Отключить переходы и анимацию; полезно при чувствительности к движению.',
+  'a11y.largeText': 'Крупный текст',
+  'a11y.largeTextHint': 'Увеличить текст и элементы управления в студии, боковой панели истории и настройках.',
+  'a11y.highContrast': 'Высокая контрастность',
+  'a11y.highContrastHint': 'Усилить второстепенный текст, рамки и контур фокуса клавиатуры.',
+  'a11y.reset': 'Сбросить',
 }
