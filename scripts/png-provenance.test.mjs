@@ -57,6 +57,6 @@ test('imageProvenance keeps useful fields and omits blank values', () => {
   assert.equal(provenance.createdAt, '2027-01-01T00:00:00.000Z')
   assert.equal(provenance.revisedPrompt, '修订')
   assert.equal(provenance.durationMs, '1234')
-  assert.equal(provenance.version, '1.71.0')
+  assert.equal(provenance.version, '1.72.0')
   assert.equal('channelId' in provenance, false)
 })
