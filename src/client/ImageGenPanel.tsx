@@ -30,6 +30,8 @@ import { MultiTurnEditDialog } from './MultiTurnEditDialog.tsx'
 import { removeBackgroundFromSrc } from './background-removal.ts'
 import { DataFolderDialog } from './DataFolderDialog.tsx'
 import { ComplianceDialog } from './ComplianceDialog.tsx'
+import { PromptDiceDialog } from './PromptDiceDialog.tsx'
+import { insertDicePrompt } from './prompt-dice.ts'
 import { BrandWatermarkDialog } from './BrandWatermarkDialog.tsx'
 import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { PipelineDialog } from './PipelineDialog.tsx'
@@ -54,7 +56,7 @@ import {
 } from './ecommerce-manifest.ts'
 import { HelpCenterDialog } from './HelpCenterDialog.tsx'
 import { createPortal } from 'react-dom'
-import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, UserRound, X } from 'lucide-react'
+import { Bell, BellOff, BookMarked, ChartColumn, Check, ChevronLeft, ChevronRight, ChevronsLeft, Coins, Dices, Download, Folder, FolderPlus, ImagePlus, Inbox, LayoutGrid, Maximize2, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Paintbrush, SquarePlus, Trash2, UserRound, X } from 'lucide-react'
 import { StudioActionButton } from './StudioActionButton.tsx'
 import { Button, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -1454,6 +1456,7 @@ export function ImageGenPanel(props: {
   const [subscriptionUpdateCount, setSubscriptionUpdateCount] = useState(() => countSubscriptionUpdates(loadTemplateSubscriptions(window.localStorage)))
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [complianceOpen, setComplianceOpen] = useState(false)
+  const [promptDiceOpen, setPromptDiceOpen] = useState(false)
   const [brandKitOpen, setBrandKitOpen] = useState(false)
   const [characterCardOpen, setCharacterCardOpen] = useState(false)
   const [demoOpen, setDemoOpen] = useState(false)
@@ -1462,7 +1465,7 @@ export function ImageGenPanel(props: {
   const [portfolioOpen, setPortfolioOpen] = useState(false)
   const [longArticleOpen, setLongArticleOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setTemplateMarketOpen(false); setComplianceOpen(false) }, [workspace, tab])
+  useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setTemplateMarketOpen(false); setComplianceOpen(false); setPromptDiceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
   const tasksRef = useRef<GenerationTask[]>([])
   const initialDataRequestedRef = useRef(false)
@@ -5143,6 +5146,16 @@ export function ImageGenPanel(props: {
                 >
                   <Maximize2 size={13} strokeWidth={1.9} aria-hidden="true" />
                 </button>
+                <button
+                  type="button"
+                  className={css.promptDice}
+                  data-prompt-dice=""
+                  title={tt('promptDice.open')}
+                  aria-label={tt('promptDice.open')}
+                  onClick={() => { setPromptDiceOpen(true) }}
+                >
+                  <Dices size={13} strokeWidth={1.9} aria-hidden="true" />
+                </button>
               </div>
               <div className={css.promptFooter}>
                 <button type="button" className={css.promptClear} data-clear-prompt="" disabled={prompt === '' || enhancing} onClick={() => { setPrompt(''); promptInput.current?.focus() }}>{tt('prompt.clear')}</button>
@@ -6131,6 +6144,16 @@ export function ImageGenPanel(props: {
           busy={matrixBusy}
           onClose={() => { setMatrixOpen(false) }}
           onGenerate={prompts => { void submitPromptMatrix(prompts) }}
+        />
+      ) : null}
+      {active && promptDiceOpen ? (
+        <PromptDiceDialog
+          prompt={prompt}
+          onApply={(text, mode) => {
+            setPrompt(current => mode === 'replace' ? text : insertDicePrompt(current, text))
+            promptInput.current?.focus()
+          }}
+          onClose={() => { setPromptDiceOpen(false) }}
         />
       ) : null}
       {active && recipeOpen ? (
