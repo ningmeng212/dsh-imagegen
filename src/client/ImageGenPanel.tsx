@@ -84,6 +84,7 @@ import { PromptEditorDialog } from './PromptEditorDialog.tsx'
 import { ModelPicker, resolveModelChoice, type ModelPickerValue } from './ModelPicker.tsx'
 import { CompareDrawer } from './CompareDrawer.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
+import { offlineQueueAction } from './online-status.ts'
 import { HISTORY_CATEGORY_MAX_DEPTH, type DataFolderId, type DiagnosticEntry, type EcommerceRefRole, type GeneratedImage, type GenerateMode, type GenerateRequest, type GenerationTask, type GenerationTaskStatus, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryImageRef, type ImageRecipe, type ImageRecipeInput, type ProductSetDraft, type ProductSetSlot, type UpdateInfo } from '../protocol.ts'
 import type { GalleryContents, GalleryFolder, GalleryFolderAction, GalleryPlacement } from '../protocol.ts'
 import { AGENT_IMAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, type SubscriptionProvider } from '../protocol.ts'
@@ -1471,6 +1472,8 @@ export function ImageGenPanel(props: {
   const [queueDialogOpen, setQueueDialogOpen] = useState(false)
   const [queuePaused, setQueuePaused] = useState(false)
   const [queueConcurrency, setQueueConcurrency] = useState(4)
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
+  const autoPausedQueueRef = useRef(false)
   const [matrixOpen, setMatrixOpen] = useState(false)
   const [matrixBusy, setMatrixBusy] = useState(false)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
@@ -1989,6 +1992,7 @@ export function ImageGenPanel(props: {
           const summaries = queueState.tasks
           if (disposed) return
           setQueuePaused(queueState.paused)
+          if (!queueState.paused) autoPausedQueueRef.current = false
           setQueueConcurrency(queueState.concurrency)
           const previousTasks = tasksRef.current
           const previousById = new Map(previousTasks.map(task => [task.id, task] as const))
@@ -2221,6 +2225,42 @@ export function ImageGenPanel(props: {
       window.removeEventListener(TEMPLATE_SUBSCRIPTIONS_EVENT, onSubscriptions)
     }
   }, [active, notifyEnabled])
+
+  // Offline guard: pause queued work when the browser loses its connection,
+  // and resume automatically only when this panel paused it.
+  useEffect(() => {
+    const update = (): void => { setBrowserOnline(typeof navigator === 'undefined' ? true : navigator.onLine !== false) }
+    update()
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!active) return
+    const action = offlineQueueAction(browserOnline, queuePaused, autoPausedQueueRef.current)
+    if (action === 'none') return
+    let cancelled = false
+    void (async () => {
+      try {
+        if (action === 'pause') {
+          autoPausedQueueRef.current = true
+          await api.taskPause()
+          if (!cancelled) setQueuePaused(true)
+        } else {
+          autoPausedQueueRef.current = false
+          await api.taskResume()
+          if (!cancelled) setQueuePaused(false)
+        }
+      } catch {
+        if (!cancelled) autoPausedQueueRef.current = false
+      }
+    })()
+    return () => { cancelled = true }
+  }, [active, api, browserOnline, queuePaused])
 
   useEffect(() => {
     if (!updateOpen) return
@@ -4562,6 +4602,9 @@ export function ImageGenPanel(props: {
 
   return (
     <div className={css.panel} data-dsh-imagegen-panel data-imagegen-private={privacyMode ? 'true' : undefined}>
+      {browserOnline ? null : (
+        <div className={css.offlineBanner} data-offline-banner="" role="status">{tt('offline.queueBanner')}</div>
+      )}
       {compareDrawerOpen ? <CompareDrawer
         groups={modeGroups}
         selected={compareModels}
@@ -6059,8 +6102,8 @@ export function ImageGenPanel(props: {
           tasks={tasks}
           paused={queuePaused}
           concurrency={queueConcurrency}
-          onPause={async () => { await api.taskPause(); setQueuePaused(true) }}
-          onResume={async () => { await api.taskResume(); setQueuePaused(false) }}
+          onPause={async () => { autoPausedQueueRef.current = false; await api.taskPause(); setQueuePaused(true) }}
+          onResume={async () => { autoPausedQueueRef.current = false; await api.taskResume(); setQueuePaused(false) }}
           onClear={async () => {
             await api.taskClear()
             const next = tasksRef.current.filter(task => task.status === 'queued' || task.status === 'running')

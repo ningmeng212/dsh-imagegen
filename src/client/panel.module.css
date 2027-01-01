@@ -4559,3 +4559,14 @@ html[data-dsh-imagegen-active]:not([data-dsh-imagegen-sidebar-takeover]) [data-d
   border: 0;
   border-radius: 0;
 }
+
+.offlineBanner {
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid var(--dsw-alias-border-l2, #a8a8b3);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, #f4f4f6);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  font-size: 12px;
+  line-height: 1.45;
+}
