@@ -20,3 +20,16 @@ test('invite portal script parses and exposes quota and model controls', () => {
   assert.ok(html.includes('limits.dataset.models'))
   assert.ok(html.includes('limits.dataset.sizes'))
 })
+
+test('invite portal exposes optional reference image editing controls', () => {
+  const html = invitePortalHtml()
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1] ?? '')
+  assert.doesNotThrow(() => new Function(scripts[0]))
+  assert.ok(html.includes('id="reference"'))
+  assert.ok(html.includes('id="reference-preview"'))
+  assert.ok(html.includes('id="reference-clear"'))
+  assert.ok(html.includes('id="reference-hint"'))
+  assert.ok(scripts[0].includes('requestBody.mode = \'edit\''))
+  assert.ok(scripts[0].includes('requestBody.image = state.reference.dataUrl'))
+  assert.ok(scripts[0].includes("session.editModels"))
+})

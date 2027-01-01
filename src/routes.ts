@@ -19,7 +19,8 @@ import { imageDimensions } from './image-dimensions.ts'
 import { ImageShareError, MAX_SHARE_IMAGE_BYTES, SHARE_PROBE_IMAGE, uploadSharedImage } from './image-share.ts'
 import { IMAGE_BED_API, SHARE_API } from './protocol.ts'
 import { isLoopbackRequest, remoteSettingsMutationAllowed, requestAccessRejection, type RemoteAccess, type RemoteAccessConnection } from './remote-access.ts'
-import type { UpstreamConfig } from './engine.ts'
+import { validateEditReferences, type UpstreamConfig } from './engine.ts'
+import { channelModelSupportsEdit, upstreamEditReferenceLimit } from './edit-reference-policy.ts'
 import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, polishPrompt, type PromptEndpoint, type PromptEndpointOverride } from './prompt-enhancer.ts'
 import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { normalizeImageModels } from './image-models.ts'
@@ -82,6 +83,7 @@ const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
 /** Generate bodies carry reference images as data URLs. 30 MiB of raw
  *  references expands to ~40 MiB of base64; keep room for a mask and metadata. */
 const MAX_GENERATE_BODY_BYTES = 64 * 1024 * 1024
+const MAX_INVITE_GENERATE_BODY_BYTES = 24 * 1024 * 1024
 
 /** Last client-plugin boot report, kept in memory for support diagnostics. */
 let lastClientBoot: {
@@ -981,6 +983,18 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     } catch {
       return []
     }
+  }
+  /** Allowed models that resolve to a channel accepting edit requests, using
+   *  the same default-channel-first fallback as resolveChannelRequest. */
+  const portalEditModels = (allowedModels: string[]): string[] => {
+    const view = channelViewOf()
+    const fallback = view.channels.find(channel => channel.id === view.defaultChannelId) ?? view.channels[0]
+    return allowedModels.filter(alias => {
+      const hosting = view.channels.filter(channel => channel.models.some(model => model.alias === alias))
+      const channel = fallback !== undefined && fallback.models.some(model => model.alias === alias) ? fallback : hosting[0]
+      const mapping = channel?.models.find(model => model.alias === alias)
+      return channel !== undefined && mapping !== undefined && channelModelSupportsEdit(mapping.id, channel)
+    })
   }
   const remoteInviteCreateInput = (body: Record<string, unknown> | undefined): RemoteInviteCreateInput => {
     const rawModels = body?.models
@@ -3655,6 +3669,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           },
           gallery: portal.entries,
           models: allowedModels,
+          editModels: portalEditModels(allowedModels),
           sizes: allowedSizes,
           qualities: [...allowedPortalQualities],
         })
@@ -3675,12 +3690,15 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeInviteError(res, 403, 'invite-read-only', '当前邀请只允许浏览，不能生成图片')
           return
         }
-        const body = await readJsonBody(req, 256 * 1024)
+        const body = await readJsonBody(req, MAX_INVITE_GENERATE_BODY_BYTES)
         const model = typeof body?.model === 'string' ? body.model.trim() : ''
         const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : ''
         const size = typeof body?.size === 'string' ? body.size : ''
         const quality = typeof body?.quality === 'string' ? body.quality : ''
         const n = typeof body?.n === 'number' ? Math.floor(body.n) : 1
+        const requestedMode = body?.mode === 'edit' ? 'edit' : 'text'
+        const reference = typeof body?.image === 'string' ? body.image.trim() : ''
+        const refName = sanitizeRefName(body?.refName)
         const available = portalModels()
         if (prompt === '' || prompt.length > 4000) {
           writeInviteError(res, 400, 'prompt-invalid', '提示词不能为空，且不超过 4000 字')
@@ -3702,12 +3720,16 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeInviteError(res, 400, 'params-invalid', '画幅、清晰度或数量参数无效')
           return
         }
+        if (requestedMode === 'edit' && reference === '') {
+          writeInviteError(res, 400, 'edit-image-missing', '图生图需要上传参考图片')
+          return
+        }
         if (guestRateLimited(guest.device.id)) {
           writeInviteError(res, 429, 'rate-limited', '生成过于频繁，请稍后再试')
           return
         }
         const resolved = resolveChannelRequest({
-          mode: 'text',
+          mode: requestedMode,
           model,
           prompt,
           size,
@@ -3715,10 +3737,33 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           n,
           detail: '',
           noCache: true,
+          ...requestedMode === 'edit'
+            ? {
+                image: reference,
+                ...refName === undefined ? {} : { refName },
+              }
+            : {},
         })
         if (!resolved.ok) {
           writeInviteError(res, 400, resolved.code, resolved.message)
           return
+        }
+        if (requestedMode === 'edit') {
+          const channel = channelViewOf().channels.find(candidate => candidate.id === resolved.request.channelId)
+          const upstreamModel = resolved.request.upstream ?? resolved.request.model
+          if (channel === undefined || !channelModelSupportsEdit(upstreamModel, channel)) {
+            writeInviteError(res, 400, 'edit-unsupported', '当前模型不支持图生图，请换用支持图生图的模型或改用文生图')
+            return
+          }
+          try {
+            validateEditReferences(resolved.request, upstreamEditReferenceLimit(upstreamModel, channel))
+          } catch (error) {
+            const code = error instanceof Error && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+              ? (error as { code: string }).code
+              : 'edit-image-invalid'
+            writeInviteError(res, 400, code, messageOf(error))
+            return
+          }
         }
         const quota = await reserveRemoteDeviceQuota(guest.device.id)
         if (!quota.allowed) {
@@ -3731,7 +3776,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         try {
           const result = await runtime.run(resolved.request)
-          await audit(req, 'invite.generate', `device=${guest.device.name || guest.device.id} model=${model} n=${n}`, 'guest')
+          await audit(req, 'invite.generate', `device=${guest.device.name || guest.device.id} model=${model} n=${n}${requestedMode === 'edit' ? ' mode=edit' : ''}`, 'guest')
           writeJson(res, 200, {
             ok: true,
             images: result.images.map(image => ({

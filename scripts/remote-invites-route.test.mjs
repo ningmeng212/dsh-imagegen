@@ -17,10 +17,11 @@ const galleryEntry = {
   images: [{ url: '/api/dsh-imagegen/gallery/image/a.png', mime: 'image/png', width: 1, height: 1 }],
 }
 
-function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry], galleryUpdateVisibility } = {}) {
+function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry], galleryUpdateVisibility, channels } = {}) {
+  const resolvedChannels = channels ?? [{ id: 'ch', name: 'Ch', preset: '', apiUrl: 'https://up.example/v1', apiKey: 'k', apiUrlFull: false, models: [{ alias: 'test-model', id: 'test-model' }] }]
   return makeRoutes({
     resolve: () => ({ apiUrl: '', apiKey: '' }),
-    resolveChannels: () => ({ channels: [{ id: 'ch', name: 'Ch', preset: '', apiUrl: 'https://up.example/v1', apiKey: 'k', apiUrlFull: false, models: [{ alias: 'test-model', id: 'test-model' }] }], defaultChannelId: 'ch' }),
+    resolveChannels: () => ({ channels: resolvedChannels, defaultChannelId: resolvedChannels[0]?.id ?? 'ch' }),
     resolveRemoteAccess: () => mode,
     resolveConnection: () => ({ browserPeer: { id: 'owner' }, admit: () => ({ peer: { id: 'owner' } }) }),
     settings: { writable: true, describe: () => [], mutate: async () => {} },
@@ -196,6 +197,64 @@ test('generate-scope guest gets a restricted text-only runtime request and no-ca
   // Guests cannot choose a channel; the host resolves the default one.
   assert.equal(captured.channelId, 'ch')
   assert.equal(captured.image, undefined)
+})
+
+test('guest session lists edit-capable models and generate accepts reference-image edits', async () => {
+  let captured
+  const runtime = { run: async request => { captured = request; return { images: [{ b64: png, mime: 'image/png', width: 1, height: 1 }] } }, queue: { setConcurrency() {} } }
+  const channels = [{
+    id: 'ch', name: 'Ch', preset: '', apiUrl: 'https://up.example/v1', apiKey: 'k', apiUrlFull: false,
+    models: [
+      { alias: 'test-model', id: 'test-model' },
+      { alias: 'glm-image', id: 'glm-image' },
+    ],
+  }]
+  const routes = fixture({ runtime, channels })
+  const owner = { host: 'localhost', remoteAddress: '127.0.0.1' }
+  const created = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
+    body: { name: '图生图', scope: 'generate', ttlHours: 1, maxUses: 5 }, ...owner,
+  })
+  const redeemed = await invoke(routeOf(routes, REMOTE_INVITE_API.redeem), {
+    body: { code: created.body.code, name: '编辑设备' }, host: 'images.example', remoteAddress: '203.0.113.9',
+  })
+  const cookieHeader = String(redeemed.headers['set-cookie']).split(';')[0]
+  const guest = { headers: { cookie: cookieHeader }, host: 'images.example', remoteAddress: '203.0.113.9' }
+  const session = await invoke(routeOf(routes, REMOTE_INVITE_API.session), { method: 'GET', ...guest })
+  assert.equal(session.status, 200)
+  assert.deepEqual(session.body.models, ['test-model', 'glm-image'])
+  assert.deepEqual(session.body.editModels, ['test-model'])
+
+  const generated = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: {
+      mode: 'edit', model: 'test-model', prompt: 'make it snowy', size: '1:1', quality: 'auto', n: 1,
+      image: `data:image/png;base64,${png}`, refName: 'photo.png',
+    },
+    ...guest,
+  })
+  assert.equal(generated.status, 200)
+  assert.equal(generated.body.ok, true)
+  assert.equal(captured.mode, 'edit')
+  assert.equal(captured.image, `data:image/png;base64,${png}`)
+  assert.equal(captured.refName, 'photo.png')
+  assert.equal(captured.noCache, true)
+
+  const missing = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { mode: 'edit', model: 'test-model', prompt: 'no reference', size: '1:1', quality: 'auto', n: 1 }, ...guest,
+  })
+  assert.equal(missing.status, 400)
+  assert.equal(missing.body.code, 'edit-image-missing')
+
+  const unsupported = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { mode: 'edit', model: 'glm-image', prompt: 'edit', size: '1:1', quality: 'auto', n: 1, image: `data:image/png;base64,${png}` }, ...guest,
+  })
+  assert.equal(unsupported.status, 400)
+  assert.equal(unsupported.body.code, 'edit-unsupported')
+
+  const invalid = await invoke(routeOf(routes, REMOTE_INVITE_API.generate), {
+    body: { mode: 'edit', model: 'test-model', prompt: 'edit', size: '1:1', quality: 'auto', n: 1, image: 'not-an-image' }, ...guest,
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.body.code, 'edit-image-invalid')
 })
 
 test('guest portal hides guestVisible=false entries and guest generation is audited', async () => {
