@@ -39,7 +39,7 @@ function fixture({ mode = 'trusted-host', runtime, galleryList = [galleryEntry],
   })
 }
 
-async function invoke(route, { method = 'POST', body, headers = {}, remoteAddress = '127.0.0.1', host = 'localhost' } = {}) {
+async function invoke(route, { method = 'POST', body, headers = {}, remoteAddress = '127.0.0.1', host = 'localhost', url = route.path } = {}) {
   const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
   const req = Readable.from(chunks)
   const origin = headers.origin ?? (host === 'localhost' ? 'http://localhost' : `https://${host}`)
@@ -47,7 +47,7 @@ async function invoke(route, { method = 'POST', body, headers = {}, remoteAddres
     headers: { host, origin, 'content-type': 'application/json', ...headers },
     socket: { remoteAddress },
     method,
-    url: route.path,
+    url,
   })
   let status = 0
   let responseHeaders = {}
@@ -374,6 +374,16 @@ test('manage scope manages invites/devices, downloads a gallery ZIP, and records
   assert.equal(zip.status, 200)
   assert.equal(zip.headers['content-type'], 'application/zip')
   assert.ok(zip.raw.subarray(0, 2).equals(Buffer.from('PK')))
+  const selectedZip = await invoke(routeOf(routes, REMOTE_INVITE_API.galleryZip), {
+    method: 'GET', url: `${REMOTE_INVITE_API.galleryZip}?files=a.png`, ...guest,
+  })
+  assert.equal(selectedZip.status, 200)
+  assert.ok(selectedZip.raw.includes(Buffer.from('gallery-1-1.png')))
+  const missingZip = await invoke(routeOf(routes, REMOTE_INVITE_API.galleryZip), {
+    method: 'GET', url: `${REMOTE_INVITE_API.galleryZip}?files=missing.png`, ...guest,
+  })
+  assert.equal(missingZip.status, 404)
+  assert.equal(missingZip.body.code, 'gallery-empty')
 
   const readOnly = await invoke(routeOf(routes, REMOTE_INVITE_API.create), {
     body: { name: '只读', scope: 'read-only', ttlHours: 1, maxUses: 1 }, ...owner,

@@ -66,6 +66,13 @@ button:disabled { opacity:.55; cursor:default; }
 .list-item .meta { color:var(--muted); font-size:12px; }
 .list-item button { padding:5px 9px; font-size:12px; }
 .audit { margin:10px 0 0; padding:10px; border:1px solid var(--line); border-radius:8px; background:#0d1117; color:var(--muted); font-size:12px; max-height:150px; overflow:auto; white-space:pre-wrap; }
+.gallery-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+#gallery-search { max-width:220px; }
+.item .pick { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; margin-top:4px; }
+.item .pick input { width:auto; }
+.lightbox { position:fixed; inset:0; background:#000c; display:flex; align-items:center; justify-content:center; z-index:20; padding:16px; }
+.lightbox img { max-width:100%; max-height:90vh; border-radius:8px; }
+.lightbox button { position:absolute; top:14px; right:14px; }
 .code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:16px; letter-spacing:1px; color:var(--ok); user-select:all; }
 .hidden { display:none !important; }
 .spinner { display:inline-block; width:14px; height:14px; border:2px solid #ffffff55; border-top-color:#fff; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; }
@@ -117,6 +124,7 @@ button:disabled { opacity:.55; cursor:default; }
         </div>
         <div class="field" style="margin-top:10px"><label for="prompt">提示词</label><textarea id="prompt" maxlength="4000" placeholder="描述你想生成的画面…"></textarea></div>
         <div class="field" style="margin-top:10px"><label for="reference">参考图（可选，选择后进行图生图）</label><input id="reference" type="file" accept="image/*"></div>
+        <div class="field" style="margin-top:10px"><label for="gallery-ref">或从画廊选择参考图</label><select id="gallery-ref"><option value="">不使用画廊图片</option></select></div>
         <div id="reference-row" class="ref hidden">
           <img id="reference-preview" alt="参考图预览">
           <div class="meta">
@@ -137,7 +145,11 @@ button:disabled { opacity:.55; cursor:default; }
     <section class="card">
       <div class="top">
         <h2>画廊</h2>
-        <a id="zip-link" class="hidden" href="${REMOTE_INVITE_API.galleryZip}" download>下载全部（ZIP）</a>
+        <div class="gallery-tools">
+          <input id="gallery-search" type="search" placeholder="搜索标题、模型、画幅">
+          <a id="zip-selected" class="hidden" href="${REMOTE_INVITE_API.galleryZip}" download>下载所选（ZIP）</a>
+          <a id="zip-link" class="hidden" href="${REMOTE_INVITE_API.galleryZip}" download>下载全部（ZIP）</a>
+        </div>
       </div>
       <div id="gallery" class="gallery"></div>
       <p id="gallery-empty" class="muted hidden">画廊里还没有图片。</p>
@@ -165,6 +177,7 @@ button:disabled { opacity:.55; cursor:default; }
       </form>
       <p id="manage-error" class="error"></p>
       <p class="notice">新邀请码：<span id="manage-code" class="code"></span></p>
+      <p class="notice hidden" id="manage-link-row">邀请链接：<span id="manage-link" class="code" style="font-size:12px; letter-spacing:0"></span> <button id="manage-copy-link" class="secondary" type="button">复制链接</button></p>
       <h2 style="margin-top:14px">邀请码</h2>
       <div id="manage-invites" class="list"></div>
       <h2 style="margin-top:14px">设备</h2>
@@ -174,13 +187,17 @@ button:disabled { opacity:.55; cursor:default; }
     </section>
   </section>
 </main>
+<div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+  <button id="lightbox-close" class="secondary" type="button">关闭</button>
+  <img id="lightbox-img" alt="图片预览">
+</div>
 <script>
 (function () {
   var API = ${JSON.stringify(PORTAL_PATHS)};
   var PORTAL_SIZES = ['auto', '1:1', '3:4', '4:3', '9:16', '2:3', '3:2', '16:9', '21:9'];
   var MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
   var MAX_REFERENCE_SIDE = 2048;
-  var state = { session: null, reference: null };
+  var state = { session: null, reference: null, gallery: [], selected: {}, lastGenerated: [] };
   var $ = function (id) { return document.getElementById(id); };
   function setText(el, text) { el.textContent = text == null ? '' : String(text); }
   function show(el, visible) { el.classList.toggle('hidden', !visible); }
@@ -268,6 +285,7 @@ button:disabled { opacity:.55; cursor:default; }
   function resetReference() {
     state.reference = null;
     if ($('reference')) $('reference').value = '';
+    if ($('gallery-ref')) $('gallery-ref').value = '';
     show($('reference-row'), false);
     show($('reference-hint'), false);
     setText($('reference-name'), '');
@@ -285,28 +303,71 @@ button:disabled { opacity:.55; cursor:default; }
     }
     show(hint, true);
   }
+  function imageFileFromUrl(url) {
+    try { return decodeURIComponent(String(url || '').split('/').pop() || ''); } catch (_) { return ''; }
+  }
+  function updateSelectedZip() {
+    var selected = Object.keys(state.selected).filter(function (key) { return state.selected[key]; });
+    var link = $('zip-selected');
+    if (selected.length === 0) { show(link, false); return; }
+    var files = selected.map(imageFileFromUrl).filter(Boolean).map(encodeURIComponent).join(',');
+    link.href = API.galleryZip + '?files=' + files;
+    setText(link, '下载所选（' + selected.length + '）');
+    show(link, true);
+  }
   function renderGallery(items) {
     var gallery = $('gallery');
     gallery.replaceChildren();
-    show($('gallery-empty'), items.length === 0);
+    var query = ($('gallery-search').value || '').trim().toLowerCase();
+    var shown = 0;
     items.forEach(function (entry) {
+      var haystack = [entry.title || '', entry.model || '', entry.size || ''].join(' ').toLowerCase();
+      if (query !== '' && haystack.indexOf(query) < 0) return;
       entry.images.forEach(function (image) {
+        shown += 1;
         var card = document.createElement('div'); card.className = 'item';
         var img = document.createElement('img');
         img.loading = 'lazy'; img.src = image.url; img.alt = entry.title || '画廊图片';
+        img.dataset.galleryView = image.url;
+        img.dataset.galleryTitle = entry.title || '未命名';
         var meta = document.createElement('div'); meta.className = 'meta';
         var title = document.createElement('div'); title.className = 'title'; setText(title, entry.title || '未命名');
         var sub = document.createElement('div'); sub.className = 'sub';
         setText(sub, [entry.model, entry.size, formatTime(entry.createdAt)].filter(Boolean).join(' · '));
+        var pick = document.createElement('label'); pick.className = 'pick';
+        var checkbox = document.createElement('input');
+        checkbox.type = 'checkbox'; checkbox.checked = Boolean(state.selected[image.url]);
+        checkbox.dataset.gallerySelect = image.url;
+        var pickText = document.createElement('span'); pickText.textContent = '选择打包下载';
+        pick.append(checkbox, pickText);
         var link = document.createElement('a');
         link.href = image.url; link.download = ''; link.rel = 'noopener'; link.textContent = '下载';
-        meta.append(title, sub, link);
+        meta.append(title, sub, pick, link);
         card.append(img, meta);
         gallery.appendChild(card);
       });
     });
+    show($('gallery-empty'), shown === 0);
+    setText($('gallery-empty'), query !== '' && items.length > 0 ? '没有匹配的图片。' : '画廊里还没有图片。');
+    updateSelectedZip();
+  }
+  function fillGalleryRef(items) {
+    var select = $('gallery-ref');
+    if (!select) return;
+    select.replaceChildren();
+    var none = document.createElement('option'); none.value = ''; none.textContent = '不使用画廊图片';
+    select.appendChild(none);
+    items.forEach(function (entry) {
+      entry.images.forEach(function (image) {
+        var option = document.createElement('option');
+        option.value = image.url;
+        option.textContent = (entry.title || '未命名') + ' · #' + (image.index + 1) + ' · ' + (entry.model || '');
+        select.appendChild(option);
+      });
+    });
   }
   function renderGenerated(images) {
+    state.lastGenerated = images || [];
     var results = $('results');
     results.replaceChildren();
     images.forEach(function (image, index) {
@@ -318,7 +379,11 @@ button:disabled { opacity:.55; cursor:default; }
       var link = document.createElement('a');
       link.href = dataUrl; link.download = 'invite-' + Date.now() + '-' + (index + 1) + '.' + ((image.mime || 'image/png').split('/')[1] || 'png');
       link.textContent = '下载';
-      meta.appendChild(link); card.append(img, meta); results.appendChild(card);
+      var edit = document.createElement('button');
+      edit.type = 'button'; edit.className = 'secondary';
+      edit.dataset.generatedRef = String(index);
+      edit.textContent = '继续修改';
+      meta.append(link, edit); card.append(img, meta); results.appendChild(card);
     });
   }
   async function loadSession() {
@@ -343,8 +408,14 @@ button:disabled { opacity:.55; cursor:default; }
         fillSelect($('quality'), session.qualities, 'auto');
         updateReferenceHint();
       }
-      renderGallery(session.gallery || []);
-      var hasImages = (session.gallery || []).some(function (entry) { return (entry.images || []).length > 0; });
+      var galleryItems = session.gallery || [];
+      var galleryUrls = {};
+      galleryItems.forEach(function (entry) { (entry.images || []).forEach(function (image) { galleryUrls[image.url] = true; }); });
+      Object.keys(state.selected).forEach(function (url) { if (!galleryUrls[url]) delete state.selected[url]; });
+      state.gallery = galleryItems;
+      renderGallery(galleryItems);
+      fillGalleryRef(galleryItems);
+      var hasImages = galleryItems.some(function (entry) { return (entry.images || []).length > 0; });
       show($('zip-link'), hasImages);
       var canManage = session.device.scope === 'manage';
       show($('manage-card'), canManage);
@@ -502,6 +573,57 @@ button:disabled { opacity:.55; cursor:default; }
     resetReference();
     setText($('generate-error'), '');
   });
+  $('gallery-ref').addEventListener('change', async function () {
+    var url = $('gallery-ref').value;
+    setText($('generate-error'), '');
+    if (!url) return;
+    try {
+      var response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) throw new Error('无法读取画廊图片');
+      var blob = await response.blob();
+      var name = imageFileFromUrl(url) || 'gallery.png';
+      var file = new File([blob], name, { type: blob.type || 'image/png' });
+      var prepared = await prepareReference(file);
+      state.reference = prepared;
+      $('reference-preview').src = prepared.dataUrl;
+      setText($('reference-name'), prepared.name);
+      show($('reference-row'), true);
+      updateReferenceHint();
+    } catch (error) {
+      $('gallery-ref').value = '';
+      setText($('generate-error'), error.message || String(error));
+    }
+  });
+  $('gallery-search').addEventListener('input', function () { renderGallery(state.gallery || []); });
+  document.addEventListener('change', function (event) {
+    var target = event.target;
+    if (!target || !target.dataset || target.dataset.gallerySelect === undefined) return;
+    state.selected[target.dataset.gallerySelect] = Boolean(target.checked);
+    updateSelectedZip();
+  });
+  $('gallery').addEventListener('click', function (event) {
+    var target = event.target;
+    if (!target || !target.dataset || target.dataset.galleryView === undefined) return;
+    $('lightbox-img').src = target.dataset.galleryView;
+    $('lightbox-img').alt = target.dataset.galleryTitle || '图片预览';
+    show($('lightbox'), true);
+  });
+  $('lightbox-close').addEventListener('click', function () { show($('lightbox'), false); });
+  $('lightbox').addEventListener('click', function (event) {
+    if (event.target === $('lightbox')) show($('lightbox'), false);
+  });
+  $('manage-copy-link').addEventListener('click', async function () {
+    var text = $('manage-link').textContent || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      var button = $('manage-copy-link');
+      setText(button, '已复制');
+      setTimeout(function () { setText(button, '复制链接'); }, 1500);
+    } catch (_) {
+      window.prompt('复制邀请链接', text);
+    }
+  });
   $('manage-create-form').addEventListener('submit', async function (event) {
     event.preventDefault();
     var button = $('manage-create-button');
@@ -522,6 +644,9 @@ button:disabled { opacity:.55; cursor:default; }
         })
       });
       setText($('manage-code'), body.code || '');
+      var inviteLink = location.origin + location.pathname + '?code=' + encodeURIComponent(body.code || '');
+      setText($('manage-link'), inviteLink);
+      show($('manage-link-row'), Boolean(body.code));
       $('manage-name').value = '';
       await loadManage();
     } catch (error) {
@@ -533,6 +658,28 @@ button:disabled { opacity:.55; cursor:default; }
   document.addEventListener('click', async function (event) {
     var target = event.target;
     if (!target || !target.dataset) return;
+    var generatedRef = target.dataset.generatedRef;
+    if (generatedRef !== undefined) {
+      var generatedIndex = Number(generatedRef);
+      var generated = state.lastGenerated[generatedIndex];
+      if (generated) {
+        state.reference = {
+          dataUrl: 'data:' + (generated.mime || 'image/png') + ';base64,' + generated.b64,
+          name: '生成结果-' + (generatedIndex + 1)
+        };
+        var editModels = (state.session && state.session.editModels) || [];
+        if (state.session && editModels.indexOf($('model').value) < 0 && editModels.length > 0) {
+          fillSelect($('model'), state.session.models, editModels[0]);
+        }
+        $('reference-preview').src = state.reference.dataUrl;
+        setText($('reference-name'), state.reference.name);
+        show($('reference-row'), true);
+        updateReferenceHint();
+        setText($('generate-error'), '');
+        $('generate-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
     var pauseId = target.dataset.pauseDevice;
     var resumeId = target.dataset.resumeDevice;
     var quotaId = target.dataset.quotaDevice;
@@ -601,6 +748,10 @@ button:disabled { opacity:.55; cursor:default; }
       target.disabled = false;
     }
   });
+  try {
+    var codeFromUrl = new URLSearchParams(location.search).get('code');
+    if (codeFromUrl) $('code').value = codeFromUrl;
+  } catch (_) {}
   loadSession();
 })();
 </script>

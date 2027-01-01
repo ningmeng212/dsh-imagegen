@@ -3806,11 +3806,18 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         const guest = await requireGuest(req, res)
         if (guest === undefined) return
         const portal = await portalGallery()
+        const rawFiles = new URL(req.url ?? '', 'http://localhost').searchParams.get('files')
+        const selectedFiles = rawFiles === null
+          ? undefined
+          : new Set(rawFiles.split(',').map(item => {
+              try { return decodeURIComponent(item.trim()) } catch { return item.trim() }
+            }).filter(Boolean))
         const files: { name: string; data: Uint8Array }[] = []
         for (const entry of portal.entries) {
           for (const image of entry.images) {
             const file = imageFileFrom(image.url, REMOTE_INVITE_API.image)
             if (file === undefined) continue
+            if (selectedFiles !== undefined && !selectedFiles.has(file)) continue
             const found = await gallery.readImage(file).catch(() => undefined)
             if (found === undefined) continue
             const extension = image.mime === 'image/jpeg' ? 'jpg' : image.mime.split('/')[1] || 'png'
