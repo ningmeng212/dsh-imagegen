@@ -78,6 +78,8 @@ import { GooeyNav } from './GooeyNav.tsx'
 import { InspirationGallery } from './InspirationGallery.tsx'
 import { GalleryFolderDialog, splitGalleryTags, type GalleryFolderDialogState } from './GalleryFolderDialog.tsx'
 import folderDialogCss from './gallery-folder.module.css'
+import { GalleryCompareDialog } from './GalleryCompareDialog.tsx'
+import { galleryComparePair, resolveCompareEntries } from './gallery-compare.ts'
 import { CanvasWorkspace } from './CanvasWorkspace.tsx'
 import { ReversePromptWorkspace } from './ReversePromptWorkspace.tsx'
 import { PromptEditorDialog } from './PromptEditorDialog.tsx'
@@ -1324,6 +1326,7 @@ export function ImageGenPanel(props: {
   const [galleryFolders, setGalleryFolders] = useState<GalleryFolder[]>([])
   const [galleryFolderFilter, setGalleryFolderFilter] = useState<string | null>(null)
   const [galleryFolderDialog, setGalleryFolderDialog] = useState<GalleryFolderDialogState | null>(null)
+  const [galleryCompareIds, setGalleryCompareIds] = useState<readonly [string, string] | null>(null)
   const [galleryAdding, setGalleryAdding] = useState(false)
   const [galleryMessage, setGalleryMessage] = useState<string | null>(null)
   const galleryMessageTimer = useRef<number>()
@@ -4559,6 +4562,7 @@ export function ImageGenPanel(props: {
 
   const isGallery = workspace === 'normal' && tab === 'gallery'
   const isGeneration = workspace === 'normal' && tab !== 'gallery'
+  const galleryCompareEntries = resolveCompareEntries(gallery, galleryCompareIds)
 
   return (
     <div className={css.panel} data-dsh-imagegen-panel data-imagegen-private={privacyMode ? 'true' : undefined}>
@@ -5457,6 +5461,10 @@ export function ImageGenPanel(props: {
                   <input className={css.galleryTagInput} value={galleryTagInput} onChange={event => { setGalleryTagInput(event.target.value) }} placeholder={tt('gallery.tagsPlaceholder')} aria-label={tt('gallery.tagsPlaceholder')} />
                   <button type="button" className={css.galleryBulkButton} disabled={galleryAdding || galleryTagInput.trim() === ''} onClick={() => { void applyGalleryTags() }}>{tt('gallery.tagsApply')}</button>
                   <button type="button" className={css.galleryBulkButton} data-gallery-ai-organize="" disabled={galleryAdding || galleryOrganizing} onClick={() => { void organizeGalleryWithAI() }}>{galleryOrganizing ? tt('gallery.aiOrganizing') : tt('gallery.aiOrganize')}</button>
+                  <button type="button" className={css.galleryBulkButton} data-gallery-compare="" disabled={galleryAdding || selectedGalleryIds.size < 2} title={tt('gallery.compareHint')}
+                    onClick={() => { const pair = galleryComparePair(selectedGalleryIds); if (pair !== undefined) setGalleryCompareIds(pair) }}>
+                    {tt('gallery.compare')}
+                  </button>
                   <button type="button" className={css.galleryBulkButton} disabled={galleryAdding}
                     onClick={() => { setGalleryFolderDialog({ action: 'move', entryIds: [...selectedGalleryIds] }) }}>
                     {tt('gallery.folderMove')}
@@ -6185,6 +6193,9 @@ export function ImageGenPanel(props: {
         />
       ) : null}
       <DiagnosticsPanel api={api} open={diagnosticsOpen} onClose={() => { setDiagnosticsOpen(false) }} />
+      {galleryCompareEntries === undefined ? null : (
+        <GalleryCompareDialog left={galleryCompareEntries[0]} right={galleryCompareEntries[1]} onClose={() => { setGalleryCompareIds(null) }} />
+      )}
       {complianceOpen ? <ComplianceDialog prompt={prompt} onChange={setPrompt} onClose={() => { setComplianceOpen(false) }} /> : null}
       {brandKitOpen ? <BrandKitDialog onApply={kit => { setPrompt(current => appendBrandPrompt(current, kit)) }} onClose={() => { setBrandKitOpen(false) }} /> : null}
       {characterCardOpen ? (
