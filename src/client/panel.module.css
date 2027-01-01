@@ -4589,3 +4589,35 @@ html[data-dsh-imagegen-active]:not([data-dsh-imagegen-sidebar-takeover]) [data-d
   font-size: 12px;
   line-height: 1.45;
 }
+
+/* 无障碍与显示偏好（data-dsh-imagegen-a11y 令牌由 accessibility.ts 驱动）。 */
+html[data-dsh-imagegen-a11y~='reduced-motion'] *,
+html[data-dsh-imagegen-a11y~='reduced-motion'] *::before,
+html[data-dsh-imagegen-a11y~='reduced-motion'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-dsh-imagegen-a11y~='large-text'] [data-dsh-imagegen-view],
+html[data-dsh-imagegen-a11y~='large-text'] [data-dsh-imagegen-history-host],
+html[data-dsh-imagegen-a11y~='large-text'] [data-dsh-imagegen-a11y-scope] {
+  zoom: 1.1;
+}
+
+html[data-dsh-imagegen-a11y~='high-contrast'] {
+  --dsw-alias-label-dimmed: var(--dsw-alias-label-secondary, currentColor);
+}
+
+html[data-dsh-imagegen-a11y~='high-contrast'] :focus-visible {
+  outline: 3px solid currentColor !important;
+  outline-offset: 2px !important;
+}
+
+html[data-dsh-imagegen-a11y~='high-contrast'] [data-dsh-imagegen-view],
+html[data-dsh-imagegen-a11y~='high-contrast'] [data-dsh-imagegen-history-host],
+html[data-dsh-imagegen-a11y~='high-contrast'] [data-dsh-imagegen-a11y-scope] {
+  --dsw-alias-border-l2: var(--dsw-alias-label-secondary, currentColor);
+  --dsw-alias-label-dimmed: var(--dsw-alias-label-secondary, currentColor);
+}

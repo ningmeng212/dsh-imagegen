@@ -1083,7 +1083,7 @@ export function ImageGenPanel(props: {
   const [exportImage, setExportImage] = useState<GeneratedImage | null>(null)
   const [rerunBusy, setRerunBusy] = useState(false)
   const [batchExportBusy, setBatchExportBusy] = useState(false)
-  const [copyNotice, setCopyNotice] = useState<'copied' | 'failed' | 'redacted' | 'redact-failed' | null>(null)
+  const [copyNotice, setCopyNotice] = useState<'copied' | 'failed' | 'redacted' | 'redact-failed' | 'published' | 'published-uncopied' | 'publish-failed' | null>(null)
   const copyNoticeTimer = useRef<number>()
   useEffect(() => () => { if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current) }, [])
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null)
@@ -1169,6 +1169,7 @@ export function ImageGenPanel(props: {
           ] : [{ id: 'gallery-folder-move', label: tt('gallery.folderMove'), onSelect: () => { setGalleryFolderDialog({ action: 'move', entryIds: [galleryViewingId] }) } }]),
           { id: 'conversation', label: tt('conversation.add'), onSelect: () => { addImageToConversation(image, 0) } },
           { id: 'reverse', label: tt('prompt.reverse.action'), onSelect: () => { openReversePrompt(image) } },
+          { id: 'image-bed', label: tt('imageBed.publishMenu'), onSelect: () => { void publishImageToBed(image, request) } },
         ],
         [
           { id: 'metadata', label: tt('metadata.view'), onSelect: () => { setImageMenu(null); setMetadataTarget({ image, source: request }) } },
@@ -1183,6 +1184,20 @@ export function ImageGenPanel(props: {
   const copyImage = async (image: GeneratedImage): Promise<void> => {
     setImageMenu(null)
     try { await copyGeneratedImage(image); setCopyNotice('copied') } catch { setCopyNotice('failed') }
+    if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current)
+    copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), 2500)
+  }
+  const publishImageToBed = async (image: GeneratedImage, request?: GenerateRequest | HistoryEntry): Promise<void> => {
+    setImageMenu(null)
+    const title = request?.prompt?.trim().slice(0, 120)
+    try {
+      const result = await api.imageBedPublish({ dataUrl: srcOf(image), ...title ? { title } : {} })
+      let copied = true
+      try { await navigator.clipboard.writeText(result.url) } catch { copied = false }
+      setCopyNotice(copied ? 'published' : 'published-uncopied')
+    } catch {
+      setCopyNotice('publish-failed')
+    }
     if (copyNoticeTimer.current !== undefined) window.clearTimeout(copyNoticeTimer.current)
     copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), 2500)
   }
@@ -6239,7 +6254,7 @@ export function ImageGenPanel(props: {
 
       {imageMenu !== null ? <ImageActionMenu x={imageMenu.x} y={imageMenu.y} groups={imageMenu.groups} label={tt('result.more')} onClose={() => { setImageMenu(null) }} /> : null}
 
-      {copyNotice !== null ? createPortal(<div className={css.imageCopyToast} role={copyNotice === 'failed' || copyNotice === 'redact-failed' ? 'alert' : 'status'}>{tt(copyNotice === 'copied' ? 'image.copied' : copyNotice === 'failed' ? 'image.copyFailed' : copyNotice === 'redacted' ? 'redact.done' : 'redact.failed')}</div>, document.body) : null}
+      {copyNotice !== null ? createPortal(<div className={css.imageCopyToast} role={copyNotice === 'failed' || copyNotice === 'redact-failed' || copyNotice === 'publish-failed' ? 'alert' : 'status'}>{tt(copyNotice === 'copied' ? 'image.copied' : copyNotice === 'failed' ? 'image.copyFailed' : copyNotice === 'redacted' ? 'redact.done' : copyNotice === 'redact-failed' ? 'redact.failed' : copyNotice === 'published' ? 'imageBed.published' : copyNotice === 'published-uncopied' ? 'imageBed.publishedNotCopied' : 'imageBed.publishFailed')}</div>, document.body) : null}
       {downloadNotice !== null ? createPortal(<div className={css.downloadToast} role="status">{downloadNotice}</div>, document.body) : null}
 
       {/* ------------------------------------------------- gallery toast */}

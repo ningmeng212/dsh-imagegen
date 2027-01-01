@@ -30,10 +30,13 @@ import { OPEN_IMAGE_GEN_CONFIG_EVENT, takeImageGenConfigSection } from './config
 import { Select, type SelectOption } from './Select.tsx'
 import { StorageUsagePanel } from './StorageUsagePanel.tsx'
 import { LegacyImportPanel } from './LegacyImportPanel.tsx'
+import { ImageBedPanel } from './ImageBedPanel.tsx'
+import { AuditLogPanel } from './AuditLogPanel.tsx'
 import { BrandKitPanel } from './BrandKitPanel.tsx'
 import { ShareBundlePanel } from './ShareBundlePanel.tsx'
 import { RemoteInvitePanel } from './RemoteInvitePanel.tsx'
 import { ApiGatewayPanel } from './ApiGatewayPanel.tsx'
+import { AccessibilityPanel } from './AccessibilityPanel.tsx'
 import { dockCommitBar } from './commit-bar.ts'
 import css from './settings-card.module.css'
 
@@ -349,6 +352,7 @@ function SettingsGroup(props: {
       data-open={props.expanded ? '' : undefined}
       data-active={props.expanded ? '' : undefined}
       data-group={props.id}
+      data-dsh-imagegen-a11y-scope=""
     >
       {props.collapsible
         ? (
@@ -1553,10 +1557,13 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
       />
       <StorageUsagePanel api={storageUsageApi} />
       <LegacyImportPanel api={storageUsageApi} />
+      <ImageBedPanel api={storageUsageApi} />
+      <AuditLogPanel api={storageUsageApi} />
       <BrandKitPanel />
       <ShareBundlePanel api={storageUsageApi} />
       <RemoteInvitePanel api={storageUsageApi} publicBaseUrl={state.publicBaseUrl.text} />
       <ApiGatewayPanel api={storageUsageApi} />
+      <AccessibilityPanel />
       </SettingsGroup>
       <div className={css.footer} ref={commitBarRef}>
         <span className={css.footerStatus} data-state={state.dirty ? 'dirty' : 'saved'} role="status">
