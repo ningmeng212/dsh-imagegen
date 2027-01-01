@@ -521,6 +521,38 @@ export const SHARE_API = {
   test: '/api/dsh-imagegen/share/test',
 } as const
 
+/** Self-hosted image bed: publish images under durable public token URLs. */
+export const IMAGE_BED_API = {
+  publish: '/api/dsh-imagegen/image-bed/publish',
+  list: '/api/dsh-imagegen/image-bed/list',
+  revoke: '/api/dsh-imagegen/image-bed/revoke',
+  /** Prefix: GET `<image>/<token>` is anonymous and serves the image bytes. */
+  image: '/api/dsh-imagegen/image-bed/image',
+} as const
+
+/** One published image in the self-hosted image bed. */
+export interface ImageBedRecord {
+  token: string
+  createdAt: number
+  mime: string
+  size: number
+  title?: string
+  views: number
+}
+
+/** Result of publishing an image to the image bed. */
+export interface ImageBedPublishResult {
+  record: ImageBedRecord
+  /** Absolute URL when the host knows its public base URL, otherwise a path. */
+  url: string
+}
+
+/** One image-bed entry with its public link. */
+export interface ImageBedLink {
+  record: ImageBedRecord
+  url: string
+}
+
 /** Host-mediated GitHub Release update routes. */
 export const UPDATE_API = {
   check: '/api/dsh-imagegen/update/check',

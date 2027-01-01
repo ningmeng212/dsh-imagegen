@@ -17,7 +17,7 @@ import type { SubscriptionManager } from './subscription/manager.ts'
 import { pickImageMetadata } from './image-metadata.ts'
 import { imageDimensions } from './image-dimensions.ts'
 import { ImageShareError, MAX_SHARE_IMAGE_BYTES, SHARE_PROBE_IMAGE, uploadSharedImage } from './image-share.ts'
-import { SHARE_API } from './protocol.ts'
+import { IMAGE_BED_API, SHARE_API } from './protocol.ts'
 import { isLoopbackRequest, remoteSettingsMutationAllowed, requestAccessRejection, type RemoteAccess, type RemoteAccessConnection } from './remote-access.ts'
 import type { UpstreamConfig } from './engine.ts'
 import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, polishPrompt, type PromptEndpoint, type PromptEndpointOverride } from './prompt-enhancer.ts'
@@ -43,6 +43,7 @@ import { computeStorageUsage } from './storage-usage.ts'
 import { BackupError, exportBackup, listBackupFiles, restoreBackupSource } from './backup.ts'
 import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
 import { legacyImportPreview, runLegacyImport, scanLegacyGallery } from './legacy-import.ts'
+import { ImageBedError, imageBedImageUrl, listImageBedImages, normalizeImageBedBaseUrl, publishImageBedImage, readImageBedImage, revokeImageBedImage } from './image-bed.ts'
 import { albumSaveDirectory, downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
 import { openFolderInFileManager } from './open-folder.ts'
 import { DataFolderError, isDataFolderId, listDataFolder, readDataFolderFile } from './data-folder.ts'
@@ -856,6 +857,21 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     const forwarded = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase()
     return forwarded === 'https' || (req.socket as { encrypted?: boolean }).encrypted === true
   }
+  /** Public origin for image-bed links: configured base URL, else request host. */
+  const imageBedBaseUrl = (req: IncomingMessage): string => {
+    try {
+      const descriptor = deps.settings.describe({ redactSecrets: true }).find(candidate => String(candidate.ns) === settingsNamespace)
+      const value = descriptor?.value as { publicBaseUrl?: unknown } | undefined
+      const configured = normalizeImageBedBaseUrl(typeof value?.publicBaseUrl === 'string' ? value.publicBaseUrl : '')
+      if (configured !== '') return configured
+    } catch {
+      // Fall back to the request host when settings are unavailable.
+    }
+    const forwardedHost = String(req.headers['x-forwarded-host'] ?? '').split(',')[0]?.trim() ?? ''
+    const host = forwardedHost !== '' ? forwardedHost : String(req.headers.host ?? '').trim()
+    if (host === '') return ''
+    return `${requestIsHttps(req) ? 'https' : 'http'}://${host}`
+  }
   const inviteCookieHeader = (req: IncomingMessage, value: string, maxAgeSeconds: number): string =>
     `${REMOTE_INVITE_COOKIE}=${encodeURIComponent(value)}; Path=${REMOTE_INVITE_API.portal}; HttpOnly; SameSite=Strict; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}${requestIsHttps(req) ? '; Secure' : ''}`
   const clearInviteCookie = (req: IncomingMessage): string =>
@@ -1328,6 +1344,105 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
       },
     })),
+    {
+      kind: 'exact',
+      path: IMAGE_BED_API.list,
+      handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        if (!guard(req, res, 'POST')) return
+        try {
+          const base = imageBedBaseUrl(req)
+          const images = (await listImageBedImages()).map(record => ({
+            record,
+            url: base === '' ? `${IMAGE_BED_API.image}/${record.token}` : imageBedImageUrl(base, record.token),
+          }))
+          writeJson(res, 200, { ok: true, images })
+        } catch (error) {
+          writeJson(res, 500, { ok: false, code: 'image-bed-list-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: IMAGE_BED_API.publish,
+      handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req, MAX_HISTORY_BODY_BYTES)
+        if (body === undefined) {
+          writeJson(res, 400, { ok: false, code: 'bad-request', message: 'A JSON body is required.' })
+          return
+        }
+        const raw = typeof body.dataUrl === 'string' ? body.dataUrl : typeof body.image === 'string' ? body.image : ''
+        const image = imageDataUrl(raw)
+        if (image === undefined) {
+          writeJson(res, 415, { ok: false, code: 'image-bed-invalid-image', message: 'A PNG, JPEG, WebP or GIF data URL is required.' })
+          return
+        }
+        try {
+          const record = await publishImageBedImage({
+            data: image.data,
+            mime: image.mediaType,
+            ...typeof body.title === 'string' ? { title: body.title } : {},
+          })
+          const base = imageBedBaseUrl(req)
+          writeJson(res, 200, {
+            ok: true,
+            record,
+            url: base === '' ? `${IMAGE_BED_API.image}/${record.token}` : imageBedImageUrl(base, record.token),
+          })
+        } catch (error) {
+          const code = error instanceof ImageBedError ? error.code : 'image-bed-publish-failed'
+          const status = code === 'image-bed-too-large' ? 413
+            : code === 'image-bed-unsupported-type' || code === 'image-bed-empty' ? 415
+              : code === 'image-bed-full' ? 409
+                : 500
+          writeJson(res, status, { ok: false, code, message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: IMAGE_BED_API.revoke,
+      handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const token = typeof body?.token === 'string' ? body.token.trim() : ''
+        if (token === '') {
+          writeJson(res, 400, { ok: false, code: 'bad-request', message: 'token is required' })
+          return
+        }
+        try {
+          const removed = await revokeImageBedImage(token)
+          writeJson(res, removed ? 200 : 404, removed ? { ok: true } : { ok: false, code: 'image-bed-not-found', message: 'Image not found.' })
+        } catch (error) {
+          writeJson(res, 500, { ok: false, code: 'image-bed-revoke-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'prefix',
+      path: IMAGE_BED_API.image,
+      auth: 'anonymous',
+      handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          writeJson(res, 405, { ok: false, code: 'method-not-allowed', message: 'method not allowed' })
+          return
+        }
+        const token = imageFileFrom(req.url, IMAGE_BED_API.image)
+        const found = token === undefined ? undefined : await readImageBedImage(token)
+        if (found === undefined) {
+          writeJson(res, 404, { ok: false, code: 'image-bed-not-found', message: 'Image not found.' })
+          return
+        }
+        res.writeHead(200, {
+          'content-type': found.record.mime,
+          'content-length': found.data.length,
+          'cache-control': 'public, max-age=3600',
+          'access-control-allow-origin': '*',
+          'x-content-type-options': 'nosniff',
+        })
+        res.end(req.method === 'HEAD' ? undefined : found.data)
+      },
+    },
     // -------------------------------------------------- settings describe
     {
       kind: 'exact',
