@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { downloadSaveDirectory, safeDownloadName, saveDownloadBuffer } from '../src/download-save.ts'
+import { albumSaveDirectory, downloadSaveDirectory, safeDownloadName, saveDownloadBuffer } from '../src/download-save.ts'
 import { openFolderInFileManager } from '../src/open-folder.ts'
 
 test('download names keep only a safe basename', () => {
@@ -40,6 +40,20 @@ test('downloadSaveDirectory honors the host override', async () => {
   } finally {
     if (previous === undefined) delete process.env.DSH_IMAGE_DOWNLOAD_DIR
     else process.env.DSH_IMAGE_DOWNLOAD_DIR = previous
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('albumSaveDirectory honors the host override', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-imagegen-album-dir-'))
+  const previous = process.env.DSH_IMAGE_ALBUM_DIR
+  process.env.DSH_IMAGE_ALBUM_DIR = path.join(root, 'album')
+  try {
+    assert.equal(await albumSaveDirectory(), path.join(root, 'album'))
+    assert.equal((await fs.stat(path.join(root, 'album'))).isDirectory(), true)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_IMAGE_ALBUM_DIR
+    else process.env.DSH_IMAGE_ALBUM_DIR = previous
     await fs.rm(root, { recursive: true, force: true })
   }
 })

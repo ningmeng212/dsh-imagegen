@@ -429,6 +429,7 @@ export interface DataFolderListing {
 export const DOWNLOAD_API = {
   capabilities: '/api/dsh-imagegen/download/capabilities',
   save: '/api/dsh-imagegen/download/save',
+  album: '/api/dsh-imagegen/download/album',
 } as const
 
 /** Full data backup / migration / restore endpoints. */

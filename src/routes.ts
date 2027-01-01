@@ -45,7 +45,7 @@ import { computeStorageUsage } from './storage-usage.ts'
 import { BackupError, exportBackup, listBackupFiles, restoreBackupSource } from './backup.ts'
 import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
 import { legacyImportPreview, runLegacyImport, scanLegacyGallery } from './legacy-import.ts'
-import { downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
+import { albumSaveDirectory, downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
 import { openFolderInFileManager } from './open-folder.ts'
 import { DataFolderError, isDataFolderId, listDataFolder, readDataFolderFile } from './data-folder.ts'
 import type { ImageRecipeInput } from './protocol.ts'
@@ -3280,6 +3280,35 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, ...saved, directory })
         } catch (error) {
           writeJson(res, 500, { ok: false, code: 'download-save-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DOWNLOAD_API.album,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const contentType = String(req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+        if (!contentType.startsWith('image/')) {
+          writeJson(res, 415, { ok: false, code: 'album-unsupported-type', message: 'Only images can be saved to the album.' })
+          return
+        }
+        const data = await readRawBody(req, MAX_DOWNLOAD_BYTES)
+        if (data === undefined) {
+          writeJson(res, 413, { ok: false, code: 'download-too-large', message: 'The image exceeds 256 MB and cannot be saved to the album.' })
+          return
+        }
+        const directory = await albumSaveDirectory()
+        if (directory === undefined) {
+          writeJson(res, 404, { ok: false, code: 'album-unavailable', message: 'No writable album directory is available on this host.' })
+          return
+        }
+        try {
+          const name = new URL(req.url ?? '', 'http://localhost').searchParams.get('name') ?? 'dsh-image'
+          const saved = await saveDownloadBuffer(data, name, directory)
+          writeJson(res, 200, { ok: true, ...saved, directory })
+        } catch (error) {
+          writeJson(res, 500, { ok: false, code: 'album-save-failed', message: messageOf(error) })
         }
       },
     },

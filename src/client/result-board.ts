@@ -13,6 +13,7 @@
  */
 
 import { DOWNLOAD_API, type GeneratedImage } from '../protocol.ts'
+import { embedPngMetadata, imageProvenance, type ProvenanceSource } from './png-metadata.ts'
 
 /** Fired after a host-side download attempt so the panel can show a toast. */
 export const DOWNLOAD_NOTICE_EVENT = 'dsh-imagegen:download-notice'
@@ -23,6 +24,7 @@ export interface DownloadNoticeDetail {
   fileName?: string
   error?: string
   fallback?: boolean
+  kind?: 'download' | 'album' | 'share'
 }
 
 function notifyDownload(detail: DownloadNoticeDetail): void {
@@ -125,9 +127,91 @@ function browserDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => { URL.revokeObjectURL(url) }, 60_000)
 }
 
-/** Download the original bytes (never a re-encoded copy). */
-export function downloadImage(image: GeneratedImage, name: string): void {
-  downloadBlob(new Blob([bytesFromBase64(image.b64)], { type: image.mime }), `${name}.${extensionOf(image.mime)}`)
+/** Build the downloadable image blob; PNGs carry provenance metadata. */
+function imageDownloadBlob(image: GeneratedImage, name: string, source?: ProvenanceSource): { blob: Blob; fileName: string } {
+  const original = bytesFromBase64(image.b64)
+  const bytes = image.mime.toLowerCase().includes('png')
+    ? embedPngMetadata(original, imageProvenance(image, source))
+    : original
+  const copy = new Uint8Array(bytes)
+  return {
+    blob: new Blob([copy.buffer], { type: image.mime }),
+    fileName: `${name}.${extensionOf(image.mime)}`,
+  }
+}
+
+/** Download the original bytes (never a re-encoded copy).
+ *
+ * PNG downloads carry the prompt and parameters in `dsh-imagegen.*` metadata
+ * chunks so the file stays self-describing; other formats pass through. */
+export function downloadImage(image: GeneratedImage, name: string, source?: ProvenanceSource): void {
+  const { blob, fileName } = imageDownloadBlob(image, name, source)
+  downloadBlob(blob, fileName)
+}
+
+/**
+ * Save an image into the phone's gallery-visible album directory through the
+ * host. Falls back to the normal download when no album directory exists.
+ */
+export async function saveImageToAlbum(image: GeneratedImage, name: string, source?: ProvenanceSource): Promise<void> {
+  const { blob, fileName } = imageDownloadBlob(image, name, source)
+  let response: Response
+  try {
+    response = await fetch(`${DOWNLOAD_API.album}?name=${encodeURIComponent(fileName)}`, {
+      method: 'POST',
+      headers: { 'content-type': blob.type || 'application/octet-stream' },
+      body: blob,
+    })
+  } catch (error) {
+    notifyDownload({ saved: false, fallback: true, kind: 'album', error: error instanceof Error ? error.message : String(error) })
+    downloadBlob(blob, fileName)
+    return
+  }
+  let body: { ok?: unknown; path?: unknown; fileName?: unknown; message?: unknown } | null = null
+  try {
+    body = await response.json() as { ok?: unknown; path?: unknown; fileName?: unknown; message?: unknown }
+  } catch {
+    // Non-JSON error bodies fall through to the status check below.
+  }
+  if (!response.ok || body?.ok !== true || typeof body.path !== 'string') {
+    notifyDownload({
+      saved: false,
+      fallback: true,
+      kind: 'album',
+      error: typeof body?.message === 'string' ? body.message : `HTTP ${response.status}`,
+    })
+    downloadBlob(blob, fileName)
+    return
+  }
+  notifyDownload({
+    saved: true,
+    kind: 'album',
+    path: body.path,
+    fileName: typeof body.fileName === 'string' ? body.fileName : fileName,
+  })
+}
+
+/**
+ * Hand the image to the system share sheet when the WebView supports
+ * navigator.share with files; otherwise fall back to saving it to the album.
+ */
+export async function shareImageWithSystem(image: GeneratedImage, name: string, source?: ProvenanceSource): Promise<void> {
+  const { blob, fileName } = imageDownloadBlob(image, name, source)
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File === 'function') {
+    try {
+      const file = new File([blob], fileName, { type: blob.type || 'image/png' })
+      const payload = { files: [file], title: fileName }
+      const canShare = typeof navigator.canShare !== 'function' || navigator.canShare(payload)
+      if (canShare) {
+        await navigator.share(payload)
+        return
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      // Unsupported or blocked share: fall back to the album below.
+    }
+  }
+  await saveImageToAlbum(image, name, source)
 }
 
 /**
@@ -136,10 +220,22 @@ export function downloadImage(image: GeneratedImage, name: string): void {
  * `data:` URL as a file, and a failed fetch can be surfaced instead of quietly
  * producing an empty download.
  */
-export async function downloadUrl(url: string, filename: string): Promise<void> {
+export async function downloadUrl(url: string, filename: string, source?: ProvenanceSource): Promise<void> {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`download failed: HTTP ${response.status}`)
-  downloadBlob(await response.blob(), filename)
+  const blob = await response.blob()
+  if (source === undefined) {
+    downloadBlob(blob, filename)
+    return
+  }
+  const isPng = (blob.type || '').toLowerCase().includes('png') || filename.toLowerCase().endsWith('.png')
+  if (!isPng) {
+    downloadBlob(blob, filename)
+    return
+  }
+  const stamped = embedPngMetadata(new Uint8Array(await blob.arrayBuffer()), imageProvenance(undefined, source))
+  const copy = new Uint8Array(stamped)
+  downloadBlob(new Blob([copy.buffer], { type: blob.type || 'image/png' }), filename)
 }
 
 /** File extension for a MIME type, for callers that build their own names. */

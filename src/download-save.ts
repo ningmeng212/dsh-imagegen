@@ -8,6 +8,7 @@
  */
 
 import { mkdir, stat, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 
 /** Largest single browser download accepted by the host save route. */
@@ -15,6 +16,9 @@ export const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
 
 /** Directory used by DSH-Go for user-visible files. */
 export const PHONE_DOWNLOAD_DIRECTORY = '/sdcard/Download/DSH-Go'
+
+/** Directory picked up by the phone's system gallery app. */
+export const PHONE_ALBUM_DIRECTORY = '/sdcard/Pictures/DSH-Go'
 
 /** Host-side directory override, primarily for tests and unusual installs. */
 function configuredDirectory(): string | undefined {
@@ -44,6 +48,44 @@ export async function downloadSaveDirectory(): Promise<string | undefined> {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Resolve a writable album directory (visible to the phone gallery) or
+ * undefined when there is no shared storage and no Pictures folder. An
+ * explicit `DSH_IMAGE_ALBUM_DIR` override always wins (tests, unusual installs).
+ */
+export async function albumSaveDirectory(): Promise<string | undefined> {
+  const configured = process.env.DSH_IMAGE_ALBUM_DIR?.trim()
+  const target = configured !== undefined && configured !== '' ? configured : PHONE_ALBUM_DIRECTORY
+  if (configured !== undefined && configured !== '') {
+    try {
+      await mkdir(target, { recursive: true })
+      return target
+    } catch {
+      return undefined
+    }
+  }
+  try {
+    const shared = await stat('/sdcard/Pictures')
+    if (shared.isDirectory()) {
+      await mkdir(target, { recursive: true })
+      return target
+    }
+  } catch {
+    // Fall through to the desktop Pictures directory below.
+  }
+  try {
+    const pictures = path.join(os.homedir(), 'Pictures')
+    if ((await stat(pictures)).isDirectory()) {
+      const desktopAlbum = path.join(pictures, 'DSH-Go')
+      await mkdir(desktopAlbum, { recursive: true })
+      return desktopAlbum
+    }
+  } catch {
+    // No Pictures directory on this host.
+  }
+  return undefined
 }
 
 /** Keep only a safe basename, preserving useful Unicode names. */
