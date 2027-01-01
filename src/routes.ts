@@ -44,6 +44,7 @@ import { BackupError, exportBackup, listBackupFiles, restoreBackupSource } from 
 import { cleanStorage, computeStorageAudit } from './storage-governance.ts'
 import { legacyImportPreview, runLegacyImport, scanLegacyGallery } from './legacy-import.ts'
 import { ImageBedError, imageBedImageUrl, listImageBedImages, normalizeImageBedBaseUrl, publishImageBedImage, readImageBedImage, revokeImageBedImage } from './image-bed.ts'
+import { appendAuditEvent, clearAuditEvents, listAuditEvents } from './audit-log.ts'
 import { albumSaveDirectory, downloadSaveDirectory, MAX_DOWNLOAD_BYTES, saveDownloadBuffer } from './download-save.ts'
 import { openFolderInFileManager } from './open-folder.ts'
 import { DataFolderError, isDataFolderId, listDataFolder, readDataFolderFile } from './data-folder.ts'
@@ -68,8 +69,8 @@ import {
   updateRemoteDevice,
   verifyRemoteDevice,
 } from './remote-invites.ts'
-import type { GatewayKeyRecord, InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteDeviceUpdateInput, RemoteInviteOverview } from './protocol.ts'
-import { API_GATEWAY_API } from './protocol.ts'
+import type { AuditActor, GatewayKeyRecord, InvitePortalGalleryEntry, RemoteInviteCreateInput, RemoteInviteDeviceUpdateInput, RemoteInviteOverview } from './protocol.ts'
+import { API_GATEWAY_API, AUDIT_API } from './protocol.ts'
 import { PLUGIN_VERSION } from './protocol.ts'
 import { handleMcpRequest } from './mcp-server.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
@@ -833,6 +834,17 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     }
     return true
   }
+  const audit = async (req: IncomingMessage, action: string, detail?: string, actor?: AuditActor): Promise<void> => {
+    try {
+      await appendAuditEvent({
+        actor: actor ?? (isLoopbackRequest(req) ? 'local' : 'remote'),
+        action,
+        ...detail === undefined || detail === '' ? {} : { detail },
+      }, imageDataRoot())
+    } catch {
+      // Auditing must never block the user action.
+    }
+  }
 
   // ------------------------------------------------- remote guest invites
   // Guest routes stay off the host owner's session: an invited LAN device has
@@ -1383,6 +1395,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             mime: image.mediaType,
             ...typeof body.title === 'string' ? { title: body.title } : {},
           })
+          await audit(req, 'image-bed.publish', `token=${record.token} bytes=${record.size}`)
           const base = imageBedBaseUrl(req)
           writeJson(res, 200, {
             ok: true,
@@ -1412,6 +1425,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         try {
           const removed = await revokeImageBedImage(token)
+          if (removed) await audit(req, 'image-bed.revoke', `token=${token}`)
           writeJson(res, removed ? 200 : 404, removed ? { ok: true } : { ok: false, code: 'image-bed-not-found', message: 'Image not found.' })
         } catch (error) {
           writeJson(res, 500, { ok: false, code: 'image-bed-revoke-failed', message: messageOf(error) })
@@ -1486,6 +1500,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           // The bridge accepts its stable public alias; managed-form hosts
           // map that alias to their profile entry id for the actual write.
           await deps.settings.mutate(settingsNamespace, body.ops, expectedRevision)
+          await audit(req, 'settings.mutate', `ops=${body.ops.length}`)
         } catch (error) {
           writeJson(res, 200, failureOf(error))
           return
@@ -1906,7 +1921,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           : []
         if (ids.length > 0) {
           try {
-            writeJson(res, 200, { ok: true, entries: await history.removeMany(ids) })
+            const entries = await history.removeMany(ids)
+            await audit(req, 'history.remove', `count=${ids.length}`)
+            writeJson(res, 200, { ok: true, entries })
           } catch (error) {
             writeJson(res, 200, { ok: false, code: 'history-failed', message: messageOf(error) })
           }
@@ -1918,7 +1935,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try {
-          writeJson(res, 200, { ok: true, entries: await history.remove(id) })
+          const entries = await history.remove(id)
+          await audit(req, 'history.remove', `id=${id}`)
+          writeJson(res, 200, { ok: true, entries })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'history-failed', message: messageOf(error) })
         }
@@ -1931,7 +1950,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       handler: async (req, res) => {
         if (!guard(req, res, 'POST')) return
         try {
-          writeJson(res, 200, { ok: true, entries: await history.clear() })
+          const entries = await history.clear()
+          await audit(req, 'history.clear', `count=${entries.length}`)
+          writeJson(res, 200, { ok: true, entries })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'history-failed', message: messageOf(error) })
         }
@@ -2027,7 +2048,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try {
-          writeJson(res, 200, { ok: true, entries: await gallery.remove(id) })
+          const entries = await gallery.remove(id)
+          await audit(req, 'gallery.remove', `id=${id}`)
+          writeJson(res, 200, { ok: true, entries })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) })
         }
@@ -2133,7 +2156,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       handler: async (req, res) => {
         if (!guard(req, res, 'POST')) return
         try {
-          writeJson(res, 200, { ok: true, entries: await gallery.clear() })
+          const entries = await gallery.clear()
+          await audit(req, 'gallery.clear', `count=${entries.length}`)
+          writeJson(res, 200, { ok: true, entries })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) })
         }
@@ -3111,7 +3136,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try {
-          writeJson(res, 200, { ok: true, result: await restoreBackupSource(source, name) })
+          const result = await restoreBackupSource(source, name)
+          await audit(req, 'backup.restore', `${source}:${name}`)
+          writeJson(res, 200, { ok: true, result })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: error instanceof BackupError ? error.code : 'backup-restore-failed', message: messageOf(error) })
         }
@@ -3442,6 +3469,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         const input = remoteInviteCreateInput(body)
         try {
           const created = await createRemoteInvite(input)
+          await audit(req, 'invite.create', created.invite.id)
           writeJson(res, 200, { ok: true, invite: created.invite, code: created.code, overview: { ...await inviteOverview(), invites: created.invites } })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: error instanceof RemoteInviteError ? error.code : 'remote-invite-create-failed', message: messageOf(error) })
@@ -3463,6 +3491,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         try {
           if (inviteId !== '') await revokeRemoteInvite(inviteId)
           else await revokeRemoteDevice(deviceId)
+          await audit(req, inviteId !== '' ? 'invite.revoke' : 'invite.device.revoke', inviteId !== '' ? inviteId : deviceId)
           writeJson(res, 200, { ok: true, overview: await inviteOverview() })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'remote-invite-revoke-failed', message: messageOf(error) })
@@ -3881,6 +3910,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         const body = await readJsonBody(req)
         try {
           const created = await createGatewayKey({ ...typeof body?.name === 'string' ? { name: body.name } : {} }, imageDataRoot())
+          await audit(req, 'gateway.key.create', created.record.id)
           writeJson(res, 200, { ok: true, key: created.key, record: created.record, overview: await gatewayOverview() })
         } catch (error) {
           writeJson(res, 200, {
@@ -3901,6 +3931,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (id === '') { writeJson(res, 200, { ok: false, code: 'bad-request', message: 'id is required' }); return }
         try {
           await revokeGatewayKey(id, imageDataRoot())
+          await audit(req, 'gateway.key.revoke', id)
           writeJson(res, 200, { ok: true, ...await gatewayOverview() })
         } catch (error) {
           writeJson(res, 200, {
@@ -3926,7 +3957,8 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       path: API_GATEWAY_API.images,
       auth: 'anonymous',
       handler: async (req, res) => {
-        if (await requireGatewayKey(req, res) === undefined) return
+        const gatewayKey = await requireGatewayKey(req, res)
+        if (gatewayKey === undefined) return
         if (req.method !== 'POST') { writeGatewayError(res, 405, 'invalid_request_error', 'method not allowed'); return }
         const body = await readJsonBody(req, MAX_JSON_BODY_BYTES)
         if (body === undefined) { writeGatewayError(res, 400, 'invalid_request_error', 'invalid JSON body'); return }
@@ -3939,12 +3971,14 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         try {
           const result = await runtime.run(resolved.request)
+          await audit(req, 'gateway.image', `${gatewayKey.name || gatewayKey.id} model=${resolved.request.model ?? 'default'}`, 'gateway')
           writeJson(res, 200, gatewayImageResponse(result))
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           const code = error instanceof Error && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
             ? (error as { code: string }).code
             : 'gateway-generation-failed'
+          await audit(req, 'gateway.image', `${gatewayKey.name || gatewayKey.id} model=${resolved.request.model ?? 'default'} failed=${code}`, 'gateway')
           writeGatewayError(res, 502, 'server_error', message, code)
         }
       },
@@ -3981,6 +4015,26 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         writeJson(res, reply.status, reply.body ?? {})
+      },
+    },
+    {
+      kind: 'exact',
+      path: AUDIT_API.list,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const limit = body !== undefined && typeof body.limit === 'number' && Number.isFinite(body.limit) ? body.limit : undefined
+        writeJson(res, 200, { ok: true, events: await listAuditEvents(imageDataRoot(), limit) })
+      },
+    },
+    {
+      kind: 'exact',
+      path: AUDIT_API.clear,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const cleared = await clearAuditEvents(imageDataRoot())
+        await audit(req, 'audit.clear', `removed=${cleared}`)
+        writeJson(res, 200, { ok: true, cleared })
       },
     },
   ]

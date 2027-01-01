@@ -52,3 +52,6 @@
   .actionRow { align-items: flex-start; }
   .trashControls { justify-content: flex-start; }
 }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filterLabel { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.select { min-height: 28px; padding: 0 5px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; max-width: 180px; }

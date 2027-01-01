@@ -553,6 +553,24 @@ export interface ImageBedLink {
   url: string
 }
 
+/** Team audit log routes (host-owner only). */
+export const AUDIT_API = {
+  list: '/api/dsh-imagegen/audit/list',
+  clear: '/api/dsh-imagegen/audit/clear',
+} as const
+
+/** Who triggered an audited action. */
+export type AuditActor = 'local' | 'remote' | 'gateway' | 'guest' | 'agent'
+
+/** One audit log entry (no prompts, secrets or image bytes). */
+export interface AuditEvent {
+  id: string
+  at: number
+  actor: AuditActor
+  action: string
+  detail?: string
+}
+
 /** Host-mediated GitHub Release update routes. */
 export const UPDATE_API = {
   check: '/api/dsh-imagegen/update/check',

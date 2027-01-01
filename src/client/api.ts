@@ -10,6 +10,8 @@ import type { GalleryContents, GalleryFolderAction, GalleryOrganizeResult, Galle
 import { REMOTE_INVITE_API } from '../protocol.ts'
 import { IMAGE_BED_API } from '../protocol.ts'
 import type { ImageBedLink, ImageBedPublishResult } from '../protocol.ts'
+import { AUDIT_API } from '../protocol.ts'
+import type { AuditEvent } from '../protocol.ts'
 import { API_GATEWAY_API } from '../protocol.ts'
 import type { GatewayKeyCreateInput, GatewayKeyCreateResult, GatewayKeyOverview } from '../protocol.ts'
 import type { GenerationQueueState } from '../protocol.ts'
@@ -934,5 +936,23 @@ export class ImageGenApi {
       body: JSON.stringify({ token }),
     })
     await readEnvelope<{ ok: true }>(response)
+  }
+
+  /** List recent team audit events (newest first). */
+  async auditList(limit?: number): Promise<AuditEvent[]> {
+    const response = await fetch(AUDIT_API.list, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(limit === undefined ? {} : { limit }),
+    })
+    const body = await readEnvelope<{ ok: true; events: AuditEvent[] }>(response)
+    return body.events
+  }
+
+  /** Clear the team audit log. */
+  async auditClear(): Promise<number> {
+    const response = await fetch(AUDIT_API.clear, { method: 'POST' })
+    const body = await readEnvelope<{ ok: true; cleared: number }>(response)
+    return body.cleared
   }
 }

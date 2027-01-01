@@ -31,6 +31,7 @@ import { Select, type SelectOption } from './Select.tsx'
 import { StorageUsagePanel } from './StorageUsagePanel.tsx'
 import { LegacyImportPanel } from './LegacyImportPanel.tsx'
 import { ImageBedPanel } from './ImageBedPanel.tsx'
+import { AuditLogPanel } from './AuditLogPanel.tsx'
 import { BrandKitPanel } from './BrandKitPanel.tsx'
 import { ShareBundlePanel } from './ShareBundlePanel.tsx'
 import { RemoteInvitePanel } from './RemoteInvitePanel.tsx'
@@ -1555,6 +1556,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
       <StorageUsagePanel api={storageUsageApi} />
       <LegacyImportPanel api={storageUsageApi} />
       <ImageBedPanel api={storageUsageApi} />
+      <AuditLogPanel api={storageUsageApi} />
       <BrandKitPanel />
       <ShareBundlePanel api={storageUsageApi} />
       <RemoteInvitePanel api={storageUsageApi} publicBaseUrl={state.publicBaseUrl.text} />
