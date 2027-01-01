@@ -6,7 +6,6 @@ import { PLUGIN_VERSION, type ImageRecipe } from '../protocol.ts'
 import { downloadBlob } from './result-board.ts'
 import { loadBrandKits, saveBrandKits } from './brand-kit.ts'
 import { loadCharacterCards, saveCharacterCards, type CharacterCard } from './character-card.ts'
-import { loadComfyWorkflowLibrary, saveComfyWorkflowLibrary } from './comfy-workflow-library.ts'
 import {
   SHARE_BUNDLE_LIMITS,
   SHARE_BUNDLE_MAX_CHARS,
@@ -96,7 +95,6 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
   const [recipeCount, setRecipeCount] = useState(0)
   const [kitCount, setKitCount] = useState(0)
   const [cardCount, setCardCount] = useState(0)
-  const [workflowCount, setWorkflowCount] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -112,7 +110,6 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
       recipes,
       brandKits: loadBrandKits(window.localStorage),
       characterCards: loadCharacterCards(window.localStorage),
-      comfyWorkflows: loadComfyWorkflowLibrary(window.localStorage),
     }
   }
 
@@ -122,7 +119,6 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
       setRecipeCount(local.recipes.length)
       setKitCount(local.brandKits.length)
       setCardCount(local.characterCards.length)
-      setWorkflowCount(local.comfyWorkflows.length)
     } catch (caught) {
       setError(tt('shareBundle.loadFailed', { error: errorMessage(caught) }))
     }
@@ -154,7 +150,7 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
     setNotice('')
     try {
       const local = await loadExisting()
-      if (local.recipes.length + local.brandKits.length + local.characterCards.length + local.comfyWorkflows.length === 0) {
+      if (local.recipes.length + local.brandKits.length + local.characterCards.length === 0) {
         setError(tt('shareBundle.exportEmpty'))
         return
       }
@@ -163,13 +159,12 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
         recipes: local.recipes,
         brandKits: local.brandKits,
         characterCards: local.characterCards,
-        comfyWorkflows: local.comfyWorkflows,
         pluginVersion: PLUGIN_VERSION,
         thumbnail,
       })
       const json = shareBundleToJson(bundle)
       downloadBlob(new Blob([json], { type: 'application/json' }), shareBundleFilename())
-      setNotice(tt('shareBundle.exported', { recipes: bundle.recipes.length, kits: bundle.brandKits.length, cards: bundle.characterCards.length, workflows: bundle.comfyWorkflows.length }))
+      setNotice(tt('shareBundle.exported', { recipes: bundle.recipes.length, kits: bundle.brandKits.length, cards: bundle.characterCards.length }))
     } catch (caught) {
       setError(bundleErrorMessage(caught))
     } finally {
@@ -223,12 +218,11 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
       if (!saveCharacterCards(window.localStorage, previewPlan.characterCards.merged)) {
         throw new Error(tt('shareBundle.saveCharacterCardsFailed'))
       }
-      saveComfyWorkflowLibrary(window.localStorage, previewPlan.comfyWorkflows.merged)
-      const skippedConflicts = previewPlan.recipes.skippedConflicts + previewPlan.brandKits.skipped + previewPlan.characterCards.skipped + previewPlan.comfyWorkflows.skipped
-      const overLimit = previewPlan.recipes.overLimit + previewPlan.brandKits.overLimit + previewPlan.characterCards.overLimit + previewPlan.comfyWorkflows.overLimit
-      const skipped = preview.skipped.recipes + preview.skipped.brandKits + preview.skipped.characterCards + preview.skipped.comfyWorkflows + previewPlan.recipes.invalid + overLimit
-      const created = previewPlan.recipes.creates.length + previewPlan.brandKits.additions + previewPlan.characterCards.additions + previewPlan.comfyWorkflows.additions
-      const updated = previewPlan.recipes.updates.length + previewPlan.brandKits.updates + previewPlan.characterCards.updates + previewPlan.comfyWorkflows.updates
+      const skippedConflicts = previewPlan.recipes.skippedConflicts + previewPlan.brandKits.skipped + previewPlan.characterCards.skipped
+      const overLimit = previewPlan.recipes.overLimit + previewPlan.brandKits.overLimit + previewPlan.characterCards.overLimit
+      const skipped = preview.skipped.recipes + preview.skipped.brandKits + preview.skipped.characterCards + previewPlan.recipes.invalid + overLimit
+      const created = previewPlan.recipes.creates.length + previewPlan.brandKits.additions + previewPlan.characterCards.additions
+      const updated = previewPlan.recipes.updates.length + previewPlan.brandKits.updates + previewPlan.characterCards.updates
       await refreshCounts()
       setNotice(tt('shareBundle.imported', {
         created,
@@ -248,12 +242,12 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
   }
 
   const previewConflicts = previewPlan === null ? 0 : (
-    previewPlan.recipes.conflicts + previewPlan.brandKits.conflicts + previewPlan.characterCards.conflicts + previewPlan.comfyWorkflows.conflicts
+    previewPlan.recipes.conflicts + previewPlan.brandKits.conflicts + previewPlan.characterCards.conflicts
   )
   const previewSkipped = preview === null || previewPlan === null ? 0 : (
-    preview.skipped.recipes + preview.skipped.brandKits + preview.skipped.characterCards + preview.skipped.comfyWorkflows
+    preview.skipped.recipes + preview.skipped.brandKits + preview.skipped.characterCards
     + previewPlan.recipes.invalid
-    + previewPlan.recipes.overLimit + previewPlan.brandKits.overLimit + previewPlan.characterCards.overLimit + previewPlan.comfyWorkflows.overLimit
+    + previewPlan.recipes.overLimit + previewPlan.brandKits.overLimit + previewPlan.characterCards.overLimit
   )
   const previewDuplicates = previewPlan?.recipes.duplicates ?? 0
   const previewDate = preview === null ? '' : new Date(preview.bundle.exportedAt).toLocaleString()
@@ -288,7 +282,7 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
           if (file !== undefined) void importFile(file)
         }}
       />
-      <p className={css.counts}>{tt('shareBundle.counts', { recipes: recipeCount, kits: kitCount, cards: cardCount, workflows: workflowCount })}</p>
+      <p className={css.counts}>{tt('shareBundle.counts', { recipes: recipeCount, kits: kitCount, cards: cardCount })}</p>
       <div className={css.urlRow}>
         <input
           className={css.urlInput}
@@ -315,7 +309,6 @@ export function ShareBundlePanel({ api }: ShareBundlePanelProps): React.JSX.Elem
                   recipes: preview.bundle.recipes.length,
                   kits: preview.bundle.brandKits.length,
                   cards: preview.bundle.characterCards.length,
-                  workflows: preview.bundle.comfyWorkflows.length,
                 })}
               </p>
               <p className={css.previewMeta}>

@@ -22,8 +22,6 @@ export function usesJsonGenerationEdits(channel: EditChannel = {}): boolean {
 export function channelModelSupportsEdit(model: string, channel: EditChannel = {}): boolean {
   return usesJsonGenerationEdits(channel)
     || resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol) === 'gemini'
-    || resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol) === 'sdwebui'
-    || resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol) === 'comfyui'
     || describeModel(model).supportsEdit
 }
 
@@ -31,9 +29,7 @@ export function channelModelSupportsEdit(model: string, channel: EditChannel = {
 export function upstreamEditReferenceLimit(model: string, channel: EditChannel = {}): number {
   if (channel.auth === 'subscription') return SUBSCRIPTION_EDIT_REFERENCE_LIMIT
   const protocol = resolveChannelProtocol(channel.apiUrl ?? '', channel.protocol)
-  if (protocol === 'comfyui') return 1
   if (protocol === 'chat-completions') return EDIT_REFERENCE_LIMIT
-  if (protocol === 'sdwebui') return 1
   if (protocol === 'gemini') {
     // Gemini 3 image models (Nano Banana 3, gemini-3-pro-image, ...) take 14
     // references natively, and the Nano Banana 2.x aliases do as well; older

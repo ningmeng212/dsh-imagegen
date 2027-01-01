@@ -6,21 +6,20 @@
  * an existing record; new recipes let the host assign a fresh id.
  *
  * v2 adds a CRC32 integrity checksum, an optional preview thumbnail, version 1
- * migration, explicit conflict strategies and a guarded URL fetch helper. v3
- * adds shared ComfyUI workflow templates. The checksum catches accidental
- * corruption or manual edits; it is not a digital signature and must not be
- * treated as proof that a bundle came from a trusted publisher.
+ * migration, explicit conflict strategies and a guarded URL fetch helper. v4
+ * removes the retired local workflow templates while still reading old bundles.
+ * The checksum catches accidental corruption or manual edits; it is not a
+ * digital signature and must not be treated as proof that a bundle came from a
+ * trusted publisher.
  */
 import { normalizeRecipe } from '../recipe.ts'
 import type { ImageRecipe, ImageRecipeInput } from '../protocol.ts'
 import { normalizeBrandKit, type BrandKit } from './brand-kit.ts'
 import { CHARACTER_CARD_LIMITS, normalizeCharacterCard, type CharacterCard } from './character-card.ts'
-import { normalizeComfyWorkflowTemplate, type ComfyWorkflowTemplate } from './comfy-workflow-library.ts'
-import { COMFYUI_WORKFLOW_LIMITS } from '../comfyui.ts'
 
 export const SHARE_BUNDLE_SCHEMA = 'dsh-imagegen-share-bundle' as const
-export const SHARE_BUNDLE_VERSION = 3 as const
-export const SHARE_BUNDLE_SUPPORTED_VERSIONS = [1, 2, 3] as const
+export const SHARE_BUNDLE_VERSION = 4 as const
+export const SHARE_BUNDLE_SUPPORTED_VERSIONS = [1, 2, 3, 4] as const
 export const SHARE_BUNDLE_MAX_CHARS = 32_000_000
 export const SHARE_BUNDLE_URL_MAX_CHARS = 8_000_000
 export const SHARE_BUNDLE_URL_TIMEOUT_MS = 15_000
@@ -28,7 +27,6 @@ export const SHARE_BUNDLE_LIMITS = {
   recipes: 100,
   brandKits: 20,
   characterCards: CHARACTER_CARD_LIMITS.cards,
-  comfyWorkflows: COMFYUI_WORKFLOW_LIMITS.workflows,
   thumbnailChars: 200_000,
 } as const
 
@@ -48,7 +46,6 @@ export interface ShareBundle {
   recipes: ShareBundleRecipe[]
   brandKits: BrandKit[]
   characterCards: CharacterCard[]
-  comfyWorkflows: ComfyWorkflowTemplate[]
   /** CRC32 of the normalized bundle payload, excluding this field. */
   checksum: string
 }
@@ -59,7 +56,6 @@ export interface ShareBundleInput {
   recipes: ImageRecipe[]
   brandKits: BrandKit[]
   characterCards: CharacterCard[]
-  comfyWorkflows?: ComfyWorkflowTemplate[]
   exportedAt?: number
   pluginVersion?: string
   thumbnail?: string
@@ -69,14 +65,13 @@ export interface ShareBundleSkipped {
   recipes: number
   brandKits: number
   characterCards: number
-  comfyWorkflows: number
 }
 
 export interface ShareBundleParseResult {
   bundle: ShareBundle
   skipped: ShareBundleSkipped
   /** Set when a v1 bundle was upgraded in memory to the current version. */
-  migratedFrom?: 1 | 2
+  migratedFrom?: 1 | 2 | 3
 }
 
 export interface ShareBundleRecipePlan {
@@ -104,7 +99,6 @@ export interface ShareBundleExisting {
   recipes: ImageRecipe[]
   brandKits: BrandKit[]
   characterCards: CharacterCard[]
-  comfyWorkflows: ComfyWorkflowTemplate[]
 }
 
 export interface ShareBundleImportPlan {
@@ -112,7 +106,6 @@ export interface ShareBundleImportPlan {
   recipes: ShareBundleRecipePlan
   brandKits: ShareBundleCollectionPlan<BrandKit>
   characterCards: ShareBundleCollectionPlan<CharacterCard>
-  comfyWorkflows: ShareBundleCollectionPlan<ComfyWorkflowTemplate>
 }
 
 export interface ShareBundleFetchResponse {
@@ -211,7 +204,6 @@ function bundlePayload(input: {
   recipes: ShareBundleRecipe[]
   brandKits: BrandKit[]
   characterCards: CharacterCard[]
-  comfyWorkflows: ComfyWorkflowTemplate[]
 }): ShareBundlePayload {
   const pluginVersion = input.pluginVersion?.trim()
   const thumbnail = normalizeThumbnail(input.thumbnail)
@@ -224,7 +216,6 @@ function bundlePayload(input: {
     recipes: input.recipes,
     brandKits: input.brandKits,
     characterCards: input.characterCards,
-    comfyWorkflows: input.comfyWorkflows,
   }
 }
 
@@ -285,11 +276,6 @@ export function buildShareBundle(input: ShareBundleInput, now = Date.now()): Sha
     const card = normalizeCharacterCard(raw, now)
     if (card !== undefined) characterCards.push(card)
   }
-  const comfyWorkflows: ComfyWorkflowTemplate[] = []
-  for (const raw of (input.comfyWorkflows ?? []).slice(0, SHARE_BUNDLE_LIMITS.comfyWorkflows)) {
-    const template = normalizeComfyWorkflowTemplate(raw, now)
-    if (template !== undefined) comfyWorkflows.push(template)
-  }
   const payload = bundlePayload({
     exportedAt: finiteNumber(input.exportedAt) ?? now,
     pluginVersion: input.pluginVersion,
@@ -297,7 +283,6 @@ export function buildShareBundle(input: ShareBundleInput, now = Date.now()): Sha
     recipes,
     brandKits,
     characterCards,
-    comfyWorkflows,
   })
   return { ...payload, checksum: shareBundleChecksum(payload) }
 }
@@ -324,18 +309,18 @@ export function parseShareBundle(input: string, maxChars = SHARE_BUNDLE_MAX_CHAR
     throw new ShareBundleError('invalid-bundle', 'unsupported share bundle format')
   }
   const version = parsed.version
-  if (version !== 1 && version !== 2 && version !== 3) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
     throw new ShareBundleError('invalid-bundle', 'unsupported share bundle version')
   }
   const rawRecipes = parsed.recipes === undefined ? [] : parsed.recipes
   const rawBrandKits = parsed.brandKits === undefined ? [] : parsed.brandKits
   const rawCharacterCards = parsed.characterCards === undefined ? [] : parsed.characterCards
-  const rawComfyWorkflows = version === 3 && parsed.comfyWorkflows !== undefined ? parsed.comfyWorkflows : []
-  if (!Array.isArray(rawRecipes) || !Array.isArray(rawBrandKits) || !Array.isArray(rawCharacterCards) || !Array.isArray(rawComfyWorkflows)) {
+  const rawLegacyWorkflows = version === 3 && parsed.comfyWorkflows !== undefined ? parsed.comfyWorkflows : []
+  if (!Array.isArray(rawRecipes) || !Array.isArray(rawBrandKits) || !Array.isArray(rawCharacterCards) || !Array.isArray(rawLegacyWorkflows)) {
     throw new ShareBundleError('invalid-bundle', 'share bundle sections must be arrays')
   }
   const recipeResult = normalizeRecipes(rawRecipes, SHARE_BUNDLE_LIMITS.recipes)
-  const skipped: ShareBundleSkipped = { recipes: recipeResult.skipped, brandKits: 0, characterCards: 0, comfyWorkflows: 0 }
+  const skipped: ShareBundleSkipped = { recipes: recipeResult.skipped, brandKits: 0, characterCards: 0 }
   const brandKits: BrandKit[] = []
   const kitSelection = limitWithCounts(rawBrandKits, SHARE_BUNDLE_LIMITS.brandKits)
   skipped.brandKits += kitSelection.extra
@@ -352,14 +337,6 @@ export function parseShareBundle(input: string, maxChars = SHARE_BUNDLE_MAX_CHAR
     if (card === undefined) skipped.characterCards += 1
     else characterCards.push(card)
   }
-  const comfyWorkflows: ComfyWorkflowTemplate[] = []
-  const workflowSelection = limitWithCounts(rawComfyWorkflows, SHARE_BUNDLE_LIMITS.comfyWorkflows)
-  skipped.comfyWorkflows += workflowSelection.extra
-  for (const raw of workflowSelection.items) {
-    const template = normalizeComfyWorkflowTemplate(raw, now)
-    if (template === undefined) skipped.comfyWorkflows += 1
-    else comfyWorkflows.push(template)
-  }
   const payload = bundlePayload({
     exportedAt: finiteNumber(parsed.exportedAt) ?? now,
     pluginVersion: typeof parsed.pluginVersion === 'string' ? parsed.pluginVersion : undefined,
@@ -367,7 +344,6 @@ export function parseShareBundle(input: string, maxChars = SHARE_BUNDLE_MAX_CHAR
     recipes: recipeResult.recipes,
     brandKits,
     characterCards,
-    comfyWorkflows,
   })
   if (version === 2) {
     const declared = typeof parsed.checksum === 'string' ? parsed.checksum.trim() : ''
@@ -389,6 +365,14 @@ export function parseShareBundle(input: string, maxChars = SHARE_BUNDLE_MAX_CHAR
   if (version === 3) {
     const declared = typeof parsed.checksum === 'string' ? parsed.checksum.trim() : ''
     if (declared === '') throw new ShareBundleError('checksum-missing', 'share bundle checksum is missing')
+    const legacyV3Payload = { ...payload, version: 3, comfyWorkflows: rawLegacyWorkflows }
+    if (declared !== shareBundleChecksum(legacyV3Payload as ShareBundlePayload)) {
+      throw new ShareBundleError('checksum-mismatch', 'share bundle checksum does not match its content')
+    }
+  }
+  if (version === 4) {
+    const declared = typeof parsed.checksum === 'string' ? parsed.checksum.trim() : ''
+    if (declared === '') throw new ShareBundleError('checksum-missing', 'share bundle checksum is missing')
     if (declared !== shareBundleChecksum(payload)) {
       throw new ShareBundleError('checksum-mismatch', 'share bundle checksum does not match its content')
     }
@@ -396,7 +380,7 @@ export function parseShareBundle(input: string, maxChars = SHARE_BUNDLE_MAX_CHAR
   return {
     bundle: { ...payload, checksum: shareBundleChecksum(payload) },
     skipped,
-    ...(version === 1 || version === 2 ? { migratedFrom: version } : {}),
+    ...(version !== 4 ? { migratedFrom: version } : {}),
   }
 }
 
@@ -505,7 +489,7 @@ export function planRecipeImport(
   return { updates, creates, duplicates, invalid, overLimit, conflicts, skippedConflicts }
 }
 
-function freshCopyId(used: Set<string>, prefix: 'brand' | 'character' | 'workflow', now: number): string {
+function freshCopyId(used: Set<string>, prefix: 'brand' | 'character', now: number): string {
   let counter = 1
   while (true) {
     const id = `${prefix}-${now.toString(36)}-copy-${counter}`
@@ -628,63 +612,6 @@ export function planCharacterCardImport(
   }
 }
 
-/** Plan ComfyUI workflow template conflicts with the shared collection rules. */
-export function planComfyWorkflowImport(
-  existing: ComfyWorkflowTemplate[],
-  incoming: ComfyWorkflowTemplate[],
-  strategy: ShareBundleConflictStrategy = 'overwrite',
-  limit = SHARE_BUNDLE_LIMITS.comfyWorkflows,
-  now = Date.now(),
-): ShareBundleCollectionPlan<ComfyWorkflowTemplate> {
-  const map = new Map<string, ComfyWorkflowTemplate>()
-  for (const raw of existing) {
-    const template = normalizeComfyWorkflowTemplate(raw, now)
-    if (template !== undefined) map.set(template.id, template)
-  }
-  const used = new Set(map.keys())
-  let additions = 0
-  let updates = 0
-  let conflicts = 0
-  let skipped = 0
-  let overLimit = 0
-  for (const raw of incoming) {
-    let template = normalizeComfyWorkflowTemplate(raw, now)
-    if (template === undefined) continue
-    if (map.has(template.id)) {
-      conflicts += 1
-      if (strategy === 'overwrite') {
-        map.set(template.id, template)
-        updates += 1
-        continue
-      }
-      if (strategy === 'skip') {
-        skipped += 1
-        continue
-      }
-      if (map.size >= limit) {
-        overLimit += 1
-        continue
-      }
-      template = { ...template, id: freshCopyId(used, 'workflow', now) }
-    }
-    if (map.size >= limit) {
-      overLimit += 1
-      continue
-    }
-    map.set(template.id, template)
-    used.add(template.id)
-    additions += 1
-  }
-  return {
-    merged: [...map.values()].sort((left, right) => right.updatedAt - left.updatedAt).slice(0, limit),
-    additions,
-    updates,
-    conflicts,
-    skipped,
-    overLimit,
-  }
-}
-
 /** Combined preview plan for all bundle sections. */
 export function planShareBundleImport(
   existing: ShareBundleExisting,
@@ -697,7 +624,6 @@ export function planShareBundleImport(
     recipes: planRecipeImport(existing.recipes, bundle.recipes, SHARE_BUNDLE_LIMITS.recipes, strategy),
     brandKits: planBrandKitImport(existing.brandKits, bundle.brandKits, strategy, SHARE_BUNDLE_LIMITS.brandKits, now),
     characterCards: planCharacterCardImport(existing.characterCards, bundle.characterCards, strategy, SHARE_BUNDLE_LIMITS.characterCards, now),
-    comfyWorkflows: planComfyWorkflowImport(existing.comfyWorkflows ?? [], bundle.comfyWorkflows, strategy, SHARE_BUNDLE_LIMITS.comfyWorkflows, now),
   }
 }
 

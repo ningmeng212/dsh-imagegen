@@ -311,14 +311,14 @@ function hasChannelAuthentication(channel: RuntimeChannel): boolean {
   return channel.auth === 'subscription'
     ? channel.subscription !== undefined
     : channel.apiUrl.trim() !== ''
-      && (channel.apiKey.trim() !== '' || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui' || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui')
+      && channel.apiKey.trim() !== ''
 }
 
 export function ensureAgentImageConfigured(config: AgentImageToolConfig, channel?: RuntimeChannel): void {
   if (!config.enabled) throw new ImageGenError('AI image generation is disabled. Open Settings → Image settings and enable it.', 'plugin-disabled')
   if (!config.allowAgentImageGeneration) throw new ImageGenError('Agent image generation is disabled in Settings → Image settings.', 'agent-generation-disabled')
   const usable = channel === undefined ? config.channels.some(hasChannelAuthentication) : hasChannelAuthentication(channel)
-  if (!usable) throw new ImageGenError('Image credentials are not configured. Open Settings → Image settings and configure an API channel with a URL and API key, choose local SD WebUI (no key required), or choose a subscription provider.', 'image-api-not-configured')
+  if (!usable) throw new ImageGenError('Image credentials are not configured. Open Settings → Image settings and configure an API channel with a URL and API key, or choose a subscription provider.', 'image-api-not-configured')
 }
 
 /** Resolve a configured image alias and its owning channel. */

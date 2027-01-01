@@ -2,7 +2,6 @@
 
 import { isLikelyImageModelId } from './model-catalog.ts'
 import { isChatCompletionsUrl, resolveChannelProtocol, type ChannelProtocolPreference } from './protocol.ts'
-import { comfyUiBaseUrl } from './comfyui.ts'
 
 export interface PromptModelConfig {
   apiUrl: string
@@ -11,7 +10,7 @@ export interface PromptModelConfig {
 }
 
 /** Why a channel cannot back a chat request (absent when it can). */
-export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini' | 'sdwebui' | 'comfyui'
+export type PromptChannelIssue = 'missing' | 'subscription' | 'full-url' | 'gemini'
 
 /** Where the chat request's credential came from. */
 export type PromptKeySource = 'draft' | 'custom' | 'channel' | 'none'
@@ -84,13 +83,9 @@ function endpoint(base: string, suffix: string): string {
 function headers(apiKey: string, apiUrl = ''): HeadersInit {
   const key = apiKey.trim()
   let host = ''
-  let sdWebUi = false
-  let comfyUi = false
   try {
     const url = new URL(apiUrl)
     host = url.hostname.toLowerCase()
-    sdWebUi = /\/sdapi\/v1(?:\/|$)/i.test(url.pathname)
-    comfyUi = /\/(?:object_info(?:\/|$)|prompt(?:\/|$)|view(?:\/|$)|history(?:\/|$))/i.test(url.pathname)
   } catch {
     host = ''
   }
@@ -100,9 +95,7 @@ function headers(apiKey: string, apiUrl = ''): HeadersInit {
       ? {}
       : host === 'generativelanguage.googleapis.com'
         ? { 'x-goog-api-key': key }
-        : (sdWebUi || comfyUi) && key.includes(':')
-          ? { authorization: `Basic ${Buffer.from(key, 'utf8').toString('base64')}` }
-          : { authorization: `Bearer ${key}` },
+        : { authorization: `Bearer ${key}` },
   }
 }
 
@@ -124,13 +117,6 @@ function modelListUrls(config: ModelListConfig): string[] {
   const base = config.apiUrl.trim().replace(/\/+$/, '')
   if (base === '') throw new PromptConfigError('prompt-url-missing', 'API URL is required')
   const urls: string[] = []
-  if (resolveChannelProtocol(base, config.protocol) === 'sdwebui') {
-    const root = base.replace(/\/sdapi\/v1(?:\/(?:sd-models|txt2img|img2img))?\/?$/i, '')
-    return [`${root}/sdapi/v1/sd-models`]
-  }
-  if (resolveChannelProtocol(base, config.protocol) === 'comfyui') {
-    return [`${comfyUiBaseUrl(base)}/object_info/CheckpointLoaderSimple`]
-  }
   if (resolveChannelProtocol(base, config.protocol) === 'chat-completions' && isChatCompletionsUrl(base)) {
     const url = new URL(base)
     url.pathname = `${url.pathname.replace(/\/chat\/completions\/?$/, '')}/models`
@@ -390,10 +376,6 @@ export async function listOpenAIModels(config: ModelListConfig): Promise<string[
 
 /** List only models that advertise or conventionally represent image generation. */
 export async function listImageModels(config: ModelListConfig): Promise<string[]> {
-  const protocol = resolveChannelProtocol(config.apiUrl.trim(), config.protocol)
-  if (protocol === 'sdwebui' || protocol === 'comfyui') {
-    return [...new Set((await listModelRecords(config)).map(record => record.id))].sort((a, b) => a.localeCompare(b))
-  }
   // Only the image path probes `?kind=image`: the chat model list must stay
   // exactly what the plain endpoint exposes.
   return [...new Set((await listModelRecords({ ...config, imageKindFilter: true })).filter(isImageModelRecord).map(record => record.id))]

@@ -48,17 +48,6 @@ test('smart routing skips channels without usable credentials', () => {
   assert.equal(result.considered, 1)
 })
 
-test('an SD WebUI channel is connected without an API key', () => {
-  const sd = channel('local-sd', {
-    apiUrl: 'http://127.0.0.1:7860',
-    protocol: 'sdwebui',
-    models: [mapping('sd-model')],
-  })
-  assert.equal(routeChannelConnected(sd), true)
-  const result = routeImageModel(view(sd), request())
-  assert.equal(result.ok, true)
-})
-
 test('smart routing honors a requested native quality tier', () => {
   const channelWithBoth = connected('both', ['gpt-image-2', 'gpt-image-2.6-sunburst'])
   const result = routeImageModel(view(channelWithBoth), request({ qualityTier: 'xhigh' }))

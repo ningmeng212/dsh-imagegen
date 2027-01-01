@@ -21,18 +21,8 @@ import { ChannelsForm, type ChannelDraft, type ChannelsFormActions, type Channel
 import { ImageGenApi } from './api.ts'
 import type { ImageGenScope } from './settings-scope.ts'
 import { validImageExtraBody } from '../image-extra-body.ts'
-import { COMFYUI_WORKFLOW_PRESETS } from '../comfyui.ts'
-import {
-  loadComfyWorkflowLibrary,
-  newComfyWorkflowId,
-  removeComfyWorkflowTemplate,
-  saveComfyWorkflowLibrary,
-  upsertComfyWorkflowTemplate,
-  validateComfyWorkflowDraft,
-  type ComfyWorkflowTemplate,
-} from './comfy-workflow-library.ts'
 import { describeModel, isNanoBanana3 } from '../model-catalog.ts'
-import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isLocalImageProtocol, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
+import { IMAGE_MODEL_API, PLUGIN_VERSION, PRESETS_API, PROMPT_ENHANCE_API, USAGE_API, WEBHOOK_API, CANVAS_SKILL_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, SUBSCRIPTION_PROVIDER_DISPLAY_NAMES, DEFAULT_SUBSCRIPTION_MODELS, EXPERIMENTAL_SUBSCRIPTION_PROVIDERS, isChatCompletionsUrl, isSubscriptionProvider, resolveChannelProtocol, type ModelMapping, type PresetProviderView, type SubscriptionProvider } from '../protocol.ts'
 import type { ImageGenKey } from './locales.ts'
 import { tt, errorMessage, type TranslateValues } from './helpers.ts'
 import { useImageGenLanguageTick } from './use-language.ts'
@@ -730,8 +720,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
     .filter(group => group.models.length > 0)
   const modelAliases = [...new Set(modelGroups.flatMap(group => group.models))]
   const editing = editingId === null ? undefined : channels.find(channel => channel.id === editingId)
-  const channelIsLocalImage = (channel: ChannelDraft): boolean => isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
-  const readyChannels = channels.filter(channel => (state.channels.keySet[channel.id] === true || channelIsLocalImage(channel)) && channel.models.length > 0).length
+  const readyChannels = channels.filter(channel => state.channels.keySet[channel.id] === true && channel.models.length > 0).length
   const totalModels = channels.reduce((total, channel) => total + channel.models.length, 0)
   const channelSummary = channels.length === 0
     ? t('settings.summaryNotConfigured')
@@ -743,7 +732,6 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
     && channel.apiUrlFull !== true
     && channel.apiUrl.trim() !== ''
     && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'gemini'
-    && !isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
   const promptChannels = state.channels.channels
   const selectedPromptChannelId = state.promptChannelId.text.trim()
   const autoPromptChannel = promptChannels.find(promptChannelUsable)
@@ -761,11 +749,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
         ? t('settings.promptChannelSubscription')
         : resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'gemini'
           ? t('settings.promptChannelGemini')
-          : resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'sdwebui'
-            ? t('settings.promptChannelSdWebUi')
-            : resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui'
-              ? t('settings.promptChannelComfyUi')
-            : t('settings.promptChannelFullUrl')
+          : t('settings.promptChannelFullUrl')
       return {
         value: channel.id,
         label: `${name} · ${reason}`,
@@ -783,7 +767,6 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
   const promptEffectiveBroken = promptCustomMode ? customPromptUrl === '' : selectedPromptChannel === undefined
   const promptChannelNeedsKey = !promptCustomMode
     && selectedPromptChannel !== undefined
-    && !isLocalImageProtocol(resolveChannelProtocol(selectedPromptChannel.apiUrl, selectedPromptChannel.protocol))
     && state.channels.keySet[selectedPromptChannel.id] !== true
   /** Whether the custom endpoint has a credential (typed now or already stored). */
   const promptCustomKeySet = state.promptApiKey.text.trim() !== '' || props.secretSet('promptApiKey')
@@ -962,8 +945,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
                 const keyHeld = state.channels.keySet[channel.id] === true
                 const subscriptionProvider = isSubscriptionProvider(channel.subscription) ? channel.subscription : undefined
                 const subscriptionState = subscriptionProvider === undefined ? undefined : subscriptionStatus[subscriptionProvider]
-                const localWebUi = isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
-                const ready = subscriptionProvider === undefined ? (keyHeld || localWebUi) && channel.models.length > 0 : subscriptionState?.state === 'logged-in'
+                const ready = subscriptionProvider === undefined ? keyHeld && channel.models.length > 0 : subscriptionState?.state === 'logged-in'
                 const isDefault = channel.id === state.channels.defaultChannelId
                 if (confirmDeleteId === channel.id) {
                   return (
@@ -982,7 +964,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
                       <span className={css.channelMeta}>
                         <span className={css.channelBadge} data-warn={!ready ? '' : undefined}>
                           {subscriptionProvider === undefined
-                            ? <>{localWebUi && !keyHeld ? t('channels.keyNotRequired') : keyHeld ? t('channels.keySet') : t('channels.keyMissing')}{' · '}{channel.models.length > 0 ? t('channels.modelCount', { n: channel.models.length }) : t('channels.noModels')}</>
+                            ? <>{keyHeld ? t('channels.keySet') : t('channels.keyMissing')}{' · '}{channel.models.length > 0 ? t('channels.modelCount', { n: channel.models.length }) : t('channels.noModels')}</>
                             : <>{SUBSCRIPTION_PROVIDER_DISPLAY_NAMES[subscriptionProvider]}{' · '}{subscriptionState?.state === 'logged-in' ? t('settings.subscriptionLoggedIn') : t('settings.subscriptionLoggedOut')}</>}
                         </span>
                       </span>
@@ -1897,22 +1879,11 @@ function ChannelEditor(props: {
   const subscription = isSubscriptionProvider(channel.subscription) ? channel.subscription : undefined
   const subscriptionMode = channel.auth === 'subscription' && subscription !== undefined
   const imageProtocol = resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions'
-  const localWebUi = isLocalImageProtocol(resolveChannelProtocol(channel.apiUrl, channel.protocol))
-  const comfyUiProtocol = resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'comfyui'
   const watermarkModels = imageProtocol ? channel.models.filter(model => describeModel(model.id.trim() || model.alias).supportsWatermarkToggle) : []
   const promptExtendModels = imageProtocol ? channel.models.filter(model => describeModel(model.id.trim() || model.alias).supportsPromptExtend) : []
   const initialExtraBody = channel.extraBody === undefined ? '' : JSON.stringify(channel.extraBody, null, 2)
   const [extraBodyDraft, setExtraBodyDraft] = useState(initialExtraBody)
   const [extraBodyInvalid, setExtraBodyInvalid] = useState(false)
-  const initialComfyWorkflow = channel.comfyWorkflow ?? ''
-  const [comfyWorkflowDraft, setComfyWorkflowDraft] = useState(initialComfyWorkflow)
-  const [comfyWorkflowInvalid, setComfyWorkflowInvalid] = useState(false)
-  const [comfyPreset, setComfyPreset] = useState('')
-  const [comfyLibrary, setComfyLibrary] = useState<ComfyWorkflowTemplate[]>(() => loadComfyWorkflowLibrary(window.localStorage))
-  const [comfyLibraryId, setComfyLibraryId] = useState('')
-  const [comfyLibraryName, setComfyLibraryName] = useState('')
-  const [comfyLibraryDescription, setComfyLibraryDescription] = useState('')
-  const [comfyLibraryStatus, setComfyLibraryStatus] = useState('')
   const nanoBanana3Models = channel.models.filter(model => isNanoBanana3(model.id.trim() || model.alias))
   const mergeExtraBodyPreset = (preset: Record<string, unknown>): void => {
     try {
@@ -1934,71 +1905,6 @@ function ChannelEditor(props: {
       setExtraBodyInvalid(false)
     } catch {
       setExtraBodyInvalid(true)
-    }
-  }
-  const applyComfyWorkflow = (): void => {
-    const text = comfyWorkflowDraft.trim()
-    if (text !== '' && !validateComfyWorkflowDraft(text).ok) {
-      setComfyWorkflowInvalid(true)
-      return
-    }
-    props.onPatch({ comfyWorkflow: text === '' ? undefined : text })
-    setComfyWorkflowDraft(text)
-    setComfyWorkflowInvalid(false)
-  }
-  const selectComfyLibrary = (id: string): void => {
-    setComfyLibraryId(id)
-    setComfyLibraryStatus('')
-    const template = comfyLibrary.find(item => item.id === id)
-    if (template === undefined) return
-    try {
-      setComfyWorkflowDraft(JSON.stringify(JSON.parse(template.workflow), null, 2))
-    } catch {
-      setComfyWorkflowDraft(template.workflow)
-    }
-    setComfyLibraryName(template.name)
-    setComfyLibraryDescription(template.description)
-    setComfyWorkflowInvalid(false)
-    setComfyPreset('')
-  }
-  const saveComfyLibrary = (): void => {
-    const name = comfyLibraryName.trim()
-    if (name === '') {
-      setComfyLibraryStatus('nameRequired')
-      return
-    }
-    const checked = validateComfyWorkflowDraft(comfyWorkflowDraft)
-    if (!checked.ok) {
-      setComfyLibraryStatus('invalidWorkflow')
-      setComfyWorkflowInvalid(true)
-      return
-    }
-    const id = comfyLibraryId === '' ? newComfyWorkflowId() : comfyLibraryId
-    const next = upsertComfyWorkflowTemplate(comfyLibrary, {
-      id,
-      name,
-      description: comfyLibraryDescription.trim(),
-      workflow: JSON.stringify(checked.workflow),
-    }, Date.now())
-    try {
-      setComfyLibrary(saveComfyWorkflowLibrary(window.localStorage, next))
-      setComfyLibraryId(id)
-      setComfyLibraryName(name)
-      setComfyLibraryStatus('saved')
-    } catch {
-      setComfyLibraryStatus('error')
-    }
-  }
-  const deleteComfyLibrary = (): void => {
-    if (comfyLibraryId === '') return
-    try {
-      setComfyLibrary(saveComfyWorkflowLibrary(window.localStorage, removeComfyWorkflowTemplate(comfyLibrary, comfyLibraryId)))
-      setComfyLibraryId('')
-      setComfyLibraryName('')
-      setComfyLibraryDescription('')
-      setComfyLibraryStatus('deleted')
-    } catch {
-      setComfyLibraryStatus('error')
     }
   }
   const [keyDraft, setKeyDraft] = useState('')
@@ -2027,7 +1933,7 @@ function ChannelEditor(props: {
   }
 
   const detect = (): void => {
-    if (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions' && !localWebUi) return
+    if (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions') return
     setDetecting(true)
     setDetectError(null)
     const payload: Record<string, unknown> = {
@@ -2052,7 +1958,7 @@ function ChannelEditor(props: {
   useEffect(() => {
     if (autoDetected.current) return
     autoDetected.current = true
-    if (!subscriptionMode && (!channel.apiUrlFull || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'chat-completions' || localWebUi) && channel.apiUrl.trim() !== '' && (props.keyHeld || keyDraft.trim() !== '' || localWebUi)) detect()
+    if (!subscriptionMode && (!channel.apiUrlFull || resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'chat-completions') && channel.apiUrl.trim() !== '' && (props.keyHeld || keyDraft.trim() !== '')) detect()
   }, [])
 
   const addManual = (): void => {
@@ -2188,105 +2094,10 @@ function ChannelEditor(props: {
               <option value="images">{t('channels.protocolImages')}</option>
               <option value="chat-completions">{t('channels.protocolChat')}</option>
               <option value="gemini">{t('channels.protocolGemini')}</option>
-              <option value="sdwebui">{t('channels.protocolSdWebUi')}</option>
-              <option value="comfyui">{t('channels.protocolComfyUi')}</option>
             </Select>
           </div>
         </div>
         <p className={css.fieldHint}>{t('channels.protocolHint')}</p>
-        {comfyUiProtocol ? <details className={css.editorField}>
-          <summary className={css.inlineDisclosure}>{t('channels.comfyWorkflow')}</summary>
-          <label className={css.label} htmlFor="dsh-imagegen-comfy-preset">{t('channels.comfyPreset')}</label>
-          <Select
-            id="dsh-imagegen-comfy-preset"
-            className={css.select}
-            value={comfyPreset}
-            disabled={!props.writable}
-            onChange={value => {
-              setComfyPreset(value)
-              const preset = COMFYUI_WORKFLOW_PRESETS.find(item => item.id === value)
-              if (preset !== undefined) {
-                setComfyWorkflowDraft(preset.template)
-                setComfyWorkflowInvalid(false)
-              }
-            }}
-          >
-            <option value="">{t('channels.comfyPresetPlaceholder')}</option>
-            {COMFYUI_WORKFLOW_PRESETS.map(preset => (
-              <option key={preset.id} value={preset.id}>{t(`channels.comfyPreset.${preset.id}` as ImageGenKey)}</option>
-            ))}
-          </Select>
-          <p className={css.fieldHint}>{t('channels.comfyPresetHint')}</p>
-          <textarea
-            className={comfyWorkflowInvalid ? css.inputInvalid : css.input}
-            rows={8}
-            aria-label={t('channels.comfyWorkflow')}
-            aria-invalid={comfyWorkflowInvalid || undefined}
-            spellCheck={false}
-            disabled={!props.writable}
-            placeholder={'{"3": {"class_type": "KSampler", "inputs": {"seed": "{{seed}}"}}}'}
-            value={comfyWorkflowDraft}
-            onChange={event => { setComfyWorkflowDraft(event.target.value); setComfyWorkflowInvalid(false); setComfyPreset('') }}
-          />
-          <p className={css.fieldHint} role={comfyWorkflowInvalid ? 'alert' : undefined}>
-            {t(comfyWorkflowInvalid ? 'channels.comfyWorkflowInvalid' : 'channels.comfyWorkflowHint')}
-          </p>
-          <button type="button" className={css.addModel} disabled={!props.writable || comfyWorkflowDraft === initialComfyWorkflow}
-            onClick={applyComfyWorkflow}>{t('channels.comfyWorkflowApply')}</button>
-          <div className={css.comfyLibrary}>
-            <label className={css.label} htmlFor="dsh-imagegen-comfy-library">{t('channels.comfyLibrary')}</label>
-            <Select
-              id="dsh-imagegen-comfy-library"
-              className={css.select}
-              value={comfyLibraryId}
-              disabled={!props.writable}
-              onChange={selectComfyLibrary}
-            >
-              <option value="">{t('channels.comfyLibraryPlaceholder')}</option>
-              {comfyLibrary.map(item => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </Select>
-            <p className={css.fieldHint}>{t('channels.comfyLibraryHint')}</p>
-            <input
-              className={css.input}
-              type="text"
-              aria-label={t('channels.comfyLibraryName')}
-              placeholder={t('channels.comfyLibraryName')}
-              disabled={!props.writable}
-              value={comfyLibraryName}
-              onChange={event => { setComfyLibraryName(event.target.value); setComfyLibraryStatus('') }}
-            />
-            <input
-              className={css.input}
-              type="text"
-              aria-label={t('channels.comfyLibraryDescription')}
-              placeholder={t('channels.comfyLibraryDescription')}
-              disabled={!props.writable}
-              value={comfyLibraryDescription}
-              onChange={event => { setComfyLibraryDescription(event.target.value); setComfyLibraryStatus('') }}
-            />
-            <div className={css.comfyLibraryActions}>
-              <button type="button" className={css.addModel} disabled={!props.writable} onClick={saveComfyLibrary}>
-                {t('channels.comfyLibrarySave')}
-              </button>
-              <button type="button" className={css.addModel} disabled={!props.writable || comfyLibraryId === ''} onClick={deleteComfyLibrary}>
-                {t('channels.comfyLibraryDelete')}
-              </button>
-            </div>
-            {comfyLibraryStatus === '' ? null : (
-              <p className={css.fieldHint} role={comfyLibraryStatus === 'saved' || comfyLibraryStatus === 'deleted' ? 'status' : 'alert'}>
-                {t(({
-                  saved: 'channels.comfyLibrarySaved',
-                  deleted: 'channels.comfyLibraryDeleted',
-                  nameRequired: 'channels.comfyLibraryNameRequired',
-                  invalidWorkflow: 'channels.comfyLibraryInvalid',
-                  error: 'channels.comfyLibraryError',
-                } as Record<string, ImageGenKey>)[comfyLibraryStatus] ?? 'channels.comfyLibraryError')}
-              </p>
-            )}
-          </div>
-        </details> : null}
         {imageProtocol ? <details className={css.editorField}>
           <summary className={css.inlineDisclosure}>{t('channels.extraBody')}</summary>
           <textarea
@@ -2383,7 +2194,7 @@ function ChannelEditor(props: {
         <div className={css.modelCatalog}>
         <div className={css.editorSectionHeader}>
           <h4 className={css.label}>{t('channels.modelCatalogTitle')}</h4>
-          <button type="button" className={css.modelFetch} disabled={!props.writable || detecting || (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions' && !localWebUi)} onClick={detect}>
+          <button type="button" className={css.modelFetch} disabled={!props.writable || detecting || (channel.apiUrlFull && resolveChannelProtocol(channel.apiUrl, channel.protocol) !== 'chat-completions')} onClick={detect}>
             {detecting ? t('channels.detecting') : candidates === null && channel.models.length === 0 ? t('channels.detectFirst') : t('channels.detect')}
           </button>
         </div>

@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.67.0'
+export const PLUGIN_VERSION = '1.68.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -237,7 +237,7 @@ export const SUBSCRIPTION_PROVIDERS = ['chatgpt-sub', 'grok-sub', 'google-sub', 
 export type SubscriptionProvider = typeof SUBSCRIPTION_PROVIDERS[number]
 
 /** Transport protocol a channel uses to reach its gateway. */
-export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini' | 'sdwebui' | 'comfyui'
+export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini'
 
 /** Stored preference: auto keeps old channels on images unless the URL is explicit. */
 export type ChannelProtocolPreference = 'auto' | ChannelProtocol
@@ -274,42 +274,9 @@ export function isGeminiGenerateContentUrl(value: string): boolean {
   }
 }
 
-/** Whether a URL points at a local Stable Diffusion WebUI (A1111) instance.
- *  The default port is 7860; an explicit /sdapi/v1 root is also accepted. */
-export function isSdWebUiUrl(value: string): boolean {
-  const trimmed = value.trim()
-  if (trimmed === '') return false
-  try {
-    const url = new URL(trimmed)
-    const path = url.pathname.replace(/\/+$/, '')
-    return /\/sdapi\/v1$/i.test(path) || (url.port === '7860' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost'))
-  } catch {
-    return false
-  }
-}
-
-/** Whether a URL points at a local ComfyUI instance (default port 8188). */
-export function isComfyUiUrl(value: string): boolean {
-  const trimmed = value.trim()
-  if (trimmed === '') return false
-  try {
-    const url = new URL(trimmed)
-    const path = url.pathname.replace(/\/+$/, '')
-    return /\/(?:prompt|view|history(?:\/[^/]+)?)$/i.test(path)
-      || (url.port === '8188' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname.toLowerCase()))
-  } catch {
-    return false
-  }
-}
-
-/** Local image protocols that do not use an API key. */
-export function isLocalImageProtocol(protocol: ChannelProtocol): boolean {
-  return protocol === 'sdwebui' || protocol === 'comfyui'
-}
-
 /** Whether a stored value is one of the accepted protocol preferences. */
 export function isChannelProtocolPreference(value: unknown): value is ChannelProtocolPreference {
-  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini' || value === 'sdwebui' || value === 'comfyui'
+  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini'
 }
 
 /** Both ModelScope inference sites use the same asynchronous Images API. */
@@ -324,11 +291,10 @@ export function isModelScopeInference(baseUrl: string): boolean {
 
 /** Resolve a channel preference without changing legacy behavior by default. */
 export function resolveChannelProtocol(apiUrl: string, preference: ChannelProtocolPreference | undefined = 'auto'): ChannelProtocol {
-  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini' || preference === 'sdwebui' || preference === 'comfyui') return preference
+  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini') return preference
   if (isChatCompletionsUrl(apiUrl)) return 'chat-completions'
   if (isGeminiGenerateContentUrl(apiUrl)) return 'gemini'
-  if (isSdWebUiUrl(apiUrl)) return 'sdwebui'
-  return isComfyUiUrl(apiUrl) ? 'comfyui' : 'images'
+  return 'images'
 }
 
 /** Subscription channels with a fixed image model. */
@@ -1763,8 +1729,6 @@ export interface ChannelConfig {
   promptExtend?: boolean
   /** Additional fields for this channel's OpenAI-compatible Images requests. */
   extraBody?: import('./image-extra-body.ts').ImageExtraBody
-  /** Optional ComfyUI API-format workflow JSON; placeholders inject prompt/model/size values. */
-  comfyWorkflow?: string
   /** Request protocol; 'auto' infers chat-completions / Gemini from the URL shape. */
   protocol?: ChannelProtocolPreference
   /** Authentication source; absent means the legacy API-key path. */

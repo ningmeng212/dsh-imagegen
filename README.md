@@ -92,12 +92,12 @@ GPT Image 2 及以上版本会按「比例 + 清晰度」发送实际像素尺�
 
 Google Nano Banana 3（`nanobanana3` / `gemini-nano-banana-3`，含中转的 `google/gemini-nano-banana-3` 与 `runware/google-gemini-nano-banana-3`）已适配：支持官方 14 种宽高比、1K/2K/4K/8K 清晰度，以及最多 14 张参考图。8K 只在所选模型支持时显示；参考图受单张 10 MB、合计 30 MB 的限制，网关是否真正接受 14 张或更大的请求体以实际渠道为准。
 
-渠道协议现在有四档，按网关实际能力选择：
+渠道协议现在有三档，按网关实际能力选择：
 
 - **Gemini 原生**：直连 `<apiUrl>/models/{model}:generateContent`（apiUrl 填 `.../v1beta`，也接受 `.../v1` 自动换成 `/v1beta`），画幅与清晰度写入 `generationConfig.imageConfig.aspectRatio / imageSize`，参考图按 `inlineData` 发送。清晰度按模型能力收敛：2.5 Flash Image 与 3.1 Flash Lite 只支持 1K，3 Pro / 3.1 Flash / Nano Banana 2.x 支持到 4K，只有 Nano Banana 3 支持 8K；Nano Banana 2.x/3.x 支持 14 张参考图。4K/8K 请求分别获得 360/600 秒上游超时。官方 `generativelanguage.googleapis.com` 使用 `x-goog-api-key`，中转网关使用 Bearer。
 - **Images API**：按 `aspect_ratio` / `image_size` 与 multipart 参考图发送，适用于实现了 OpenAI Images 接口的 Nano Banana 中转。
 - **Chat Completions**：只透传提示词；插件会为 Gemini 模型附带 `image_config` 画幅作为兜底，但清晰度仍由上游决定，不保证 2K/4K/8K。
-- **本地 SD WebUI**：直连 Stable Diffusion WebUI（A1111 兼容）的 `/sdapi/v1/txt2img` 与 `/sdapi/v1/img2img`，自动识别 `localhost:7860` 或 `/sdapi/v1` 地址。无需 API Key（可用 `user:pass` 走 `--api-auth`）；画幅按比例与 1K/2K/4K 映射宽高，图生图仅支持单张参考图、不支持遮罩；模型通过 `/sdapi/v1/sd-models` 检测。
+- 本二开版本已移除本地 SD WebUI / ComfyUI 渠道与工作流库；升级后旧 profile 中的本地渠道会在加载时被忽略，请改用在线 API 渠道。
 
 图生图参考图支持多选上传、拖放、Ctrl/Cmd+V 和「粘贴图片」按钮；普通多图渠道最多添加 10 张，Nano Banana 3 最多 14 张（单张 ≤10 MB、合计 ≤30 MB），具体上限以所选渠道和模型为准。清空参考图会取消尚未完成的粘贴。「清空提示词」只清除文字，保留参考图与生成参数。
 
@@ -177,12 +177,12 @@ Google Nano Banana 3（`nanobanana3` / `gemini-nano-banana-3`，含中转的 `go
 
 在「设置 → 生图配置」添加渠道，填写 API 地址与密钥，检测并选择生图模型。可配置多个提供方，并设置默认生图模型和可选的提示词增强聊天模型。
 
-支持 OpenAI 兼容的 Images API / Chat Completions、Gemini 原生 generateContent、本地 Stable Diffusion WebUI，以及 xAI Grok、Google Nano Banana 3、Seedream、Qwen-Image、GLM-Image、MiniMax、Cloudflare Workers AI（实验，先支持 FLUX.1 schnell 文生图）等预置渠道；也可手动添加兼容模型。
+支持 OpenAI 兼容的 Images API / Chat Completions、Gemini 原生 generateContent，以及 xAI Grok、Google Nano Banana 3、Seedream、Qwen-Image、GLM-Image、MiniMax、Cloudflare Workers AI（实验，先支持 FLUX.1 schnell 文生图）等预置渠道；也可手动添加兼容模型。
 
 <details>
 <summary><b>接口与渠道补充说明</b></summary>
 
-- 通用渠道默认自动判断 Images API、Chat Completions、Gemini 原生与本地 SD WebUI（`/chat/completions` 结尾→Chat；`/v1beta`、`/v1beta/models` 或 `:generateContent`→Gemini 原生；`localhost:7860` 或 `/sdapi/v1` 结尾→SD WebUI；`/v1beta/openai` 等 OpenAI 兼容子路径仍走 Images/Chat；其余→Images）；也可在设置中手动指定。
+- 通用渠道默认自动判断 Images API、Chat Completions 与 Gemini 原生（`/chat/completions` 结尾→Chat；`/v1beta`、`/v1beta/models` 或 `:generateContent`→Gemini 原生；`/v1beta/openai` 等 OpenAI 兼容子路径仍走 Images/Chat；其余→Images）；也可在设置中手动指定。
 - 检测模型时会同时探测 `<base>/models` 与 `<base>/models?kind=image`：magpie 一类网关只在过滤列表里暴露生图模型（普通列表剥掉了能力元数据），而 OpenAI 兼容网关会忽略该查询参数，因此这是纯增量探测。识别时兼容 `kind`、`supported_endpoint_types` 与嵌套 `modalities.output` 三种能力标记。
 - 「对话模型」不会跨地址复用图像渠道的密钥：填了独立对话地址而没填密钥时，请求不带 `Authorization`，界面会提示「未配置对话 API 密钥」，不会把 A 服务的密钥发给 B 服务。复用渠道时会回显「密钥来自渠道 X」。
 - 只有经设置卡或宿主设置接口写入的改动会实时生效；第三方工具直接改写 profile 的 `cordis.patch.yml` 不会推送给已经实例化的插件（`.volatile()` 字段由宿主设置服务维护）。这种情况下请在设置页再保存一次，或重启 DSH。
@@ -226,7 +226,7 @@ Google Nano Banana 3（`nanobanana3` / `gemini-nano-banana-3`，含中转的 `go
 <a id="community"></a>
 ## QQ 交流群与支持
 
-欢迎加入 QQ 群，一起交流 DSH、AI 生图与插件使用，也欢迎分享提示词、工作流和改进建议。
+欢迎加入 QQ 群，一起交流 DSH、AI 生图与插件使用，也欢迎分享提示词、案例和改进建议。
 
 <p align="center">
   <img src="docs/images/community-qq.png" alt="扫码加入 dsh-imagegen QQ 交流群" width="360" />
