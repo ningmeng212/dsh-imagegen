@@ -185,6 +185,15 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; versions: PromptVersion[] }>(response)).versions
   }
 
+  async promptVersionFavorite(id: string, favorite: boolean): Promise<PromptVersion[]> {
+    const response = await fetch(PROMPT_HISTORY_API.favorite, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id, favorite }),
+    })
+    return (await readEnvelope<{ ok: true; versions: PromptVersion[] }>(response)).versions
+  }
+
   async promptVersionClear(): Promise<void> {
     const response = await fetch(PROMPT_HISTORY_API.clear, { method: 'POST' })
     await readEnvelope<{ ok: true }>(response)

@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { History, Maximize2, X } from 'lucide-react'
+import { History, Maximize2, Star, X } from 'lucide-react'
 import { tt, errorMessage } from './helpers.ts'
 import { ImageGenApi } from './api.ts'
 import type { PromptVersion } from '../protocol.ts'
@@ -108,6 +108,18 @@ export function PromptEditorDialog(props: {
     setHistoryError(null)
     try {
       setVersions(await apiClient().promptVersionRemove(id))
+    } catch (error) {
+      setHistoryError(errorMessage(error))
+    } finally {
+      setHistoryBusy(null)
+    }
+  }
+
+  const toggleFavorite = async (version: PromptVersion): Promise<void> => {
+    setHistoryBusy(version.id)
+    setHistoryError(null)
+    try {
+      setVersions(await apiClient().promptVersionFavorite(version.id, version.favorite !== true))
     } catch (error) {
       setHistoryError(errorMessage(error))
     } finally {
@@ -210,11 +222,24 @@ export function PromptEditorDialog(props: {
                   <li key={version.id} className={css.promptHistoryItem}>
                     <p className={css.promptHistoryText}>{version.text}</p>
                     <div className={css.promptHistoryMeta}>
+                      {version.favorite === true ? <span className={css.promptHistoryPinned}>{tt('prompt.historyPinned')}</span> : null}
                       <span>{new Date(version.lastUsedAt).toLocaleString()}</span>
                       {version.model ? <span>{version.model}</span> : null}
                       {version.uses > 1 ? <span>{tt('prompt.historyUses', { count: version.uses })}</span> : null}
                     </div>
                     <div className={css.promptHistoryActions}>
+                      <button
+                        type="button"
+                        className={css.promptHistoryFavorite}
+                        data-prompt-history-favorite={version.favorite === true ? 'active' : undefined}
+                        aria-pressed={version.favorite === true}
+                        aria-label={tt(version.favorite === true ? 'prompt.historyUnfavorite' : 'prompt.historyFavorite')}
+                        title={tt(version.favorite === true ? 'prompt.historyUnfavorite' : 'prompt.historyFavorite')}
+                        disabled={historyBusy !== null}
+                        onClick={() => { void toggleFavorite(version) }}
+                      >
+                        <Star size={13} strokeWidth={1.8} fill={version.favorite === true ? 'currentColor' : 'none'} aria-hidden="true" />
+                      </button>
                       <button
                         type="button"
                         className={css.promptHistoryUse}

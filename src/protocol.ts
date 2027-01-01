@@ -714,6 +714,7 @@ export const PROMPT_HISTORY_API = {
   list: '/api/dsh-imagegen/prompt-versions/list',
   add: '/api/dsh-imagegen/prompt-versions/add',
   remove: '/api/dsh-imagegen/prompt-versions/remove',
+  favorite: '/api/dsh-imagegen/prompt-versions/favorite',
   clear: '/api/dsh-imagegen/prompt-versions/clear',
 } as const
 
@@ -850,6 +851,8 @@ export interface PromptVersion {
   uses: number
   model?: string
   mode?: string
+  /** Pinned to the top of the list and kept when old versions are trimmed. */
+  favorite?: boolean
 }
 
 /** Input accepted when a prompt is used or manually saved. */

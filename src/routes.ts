@@ -36,7 +36,7 @@ import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mime
 import { buildFilePreview } from './file-preview.ts'
 import { listTemplates, readTemplateImage, refreshTemplates, sampleTemplates } from './templates-store.ts'
 import { addTemplateFavorite, listTemplateFavorites, removeTemplateFavorite } from './template-favorites.ts'
-import { clearPromptHistory, listPromptHistory, recordPromptHistory, removePromptHistory } from './prompt-history-store.ts'
+import { clearPromptHistory, listPromptHistory, recordPromptHistory, removePromptHistory, setPromptFavorite } from './prompt-history-store.ts'
 import { listRecipes, removeRecipe, saveRecipe } from './recipe-store.ts'
 import { RecipeValidationError } from './recipe.ts'
 import { computeStorageUsage } from './storage-usage.ts'
@@ -230,6 +230,7 @@ export interface ImageGenRoutesDeps {
     list: () => Promise<PromptVersion[]>
     record: (input: PromptVersionInput) => Promise<PromptVersion[]>
     remove: (id: string) => Promise<PromptVersion[]>
+    favorite?: (id: string, favorite: boolean) => Promise<PromptVersion[]>
     clear: () => Promise<void>
   }
   /** Resolve the redacted ImgBB setting on the host only. */
@@ -742,6 +743,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     list: listPromptHistory,
     record: recordPromptHistory,
     remove: removePromptHistory,
+    favorite: setPromptFavorite,
     clear: clearPromptHistory,
   }
   const resolvePrompt: (override?: PromptEndpointOverride) => PromptEndpoint = deps.resolvePrompt
@@ -3035,6 +3037,26 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
         try {
           writeJson(res, 200, { ok: true, versions: await promptHistory.remove(id) })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ---------------------------------------- prompt versions: favorite
+    {
+      kind: 'exact',
+      path: PROMPT_HISTORY_API.favorite,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const id = typeof body?.id === 'string' ? body.id.trim() : ''
+        const favorite = typeof body?.favorite === 'boolean' ? body.favorite : undefined
+        if (id === '' || favorite === undefined || promptHistory.favorite === undefined) {
+          writeJson(res, 200, { ok: false, code: 'prompt-version-invalid', message: 'prompt version id and favorite are required' })
+          return
+        }
+        try {
+          writeJson(res, 200, { ok: true, versions: await promptHistory.favorite(id, favorite) })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'prompt-version-failed', message: messageOf(error) })
         }

@@ -3408,6 +3408,29 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
 
 .promptHistoryActions { display: flex; gap: 6px; }
 
+.promptHistoryFavorite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--dsw-alias-label-tertiary);
+  background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2);
+  cursor: pointer;
+}
+
+.promptHistoryFavorite[aria-pressed='true'] {
+  color: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.promptHistoryFavorite:disabled { opacity: 0.55; cursor: default; }
+
+.promptHistoryPinned { color: var(--dsw-alias-brand-primary); font-weight: 600; }
+
 .promptHistoryUse,
 .promptHistoryRemove {
   height: 24px;
