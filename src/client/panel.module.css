@@ -4486,6 +4486,7 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
   .config[data-gallery='true'] { flex: none; }
   .canvas { flex: none; width: 100%; height: 560px; height: clamp(260px, 72dvh, 640px); min-height: 0; }
   .reverseWorkspaceHost { flex: none; width: 100%; min-height: 60dvh; overflow: auto; }
+  .videoWorkspaceHost { flex: none; width: 100%; min-height: 60dvh; overflow: auto; }
   .galleryToolbar { align-items: flex-start; flex-direction: column; justify-content: flex-start; }
   .galleryToolbarActions { width: 100%; flex: none; flex-wrap: wrap; align-content: flex-start; justify-content: flex-start; }
   .galleryMasonry { grid-template-columns: 1fr; }
@@ -4511,6 +4512,9 @@ html[data-dsh-imagegen-chat-collapsed] [data-dsh-imagegen-chat-resizer] {
 .generation[data-workspace='reverse'] > .canvas { display: none; }
 .reverseWorkspaceHost { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .reverseWorkspaceHost[hidden] { display: none; }
+.generation[data-workspace='video'] > .config,
+.generation[data-workspace='video'] > .canvas { display: none; }
+.videoWorkspaceHost { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 /* Contain scroll gestures before the host sidebar's wheel handlers see them. */
 .historyList { overscroll-behavior-y: contain; touch-action: pan-y; }
 .sidebarHistoryHost .history { min-height: 0; }
