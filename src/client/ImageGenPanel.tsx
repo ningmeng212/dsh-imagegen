@@ -119,6 +119,7 @@ import { Select } from './Select.tsx'
 import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
 import { ImageInspectDialog, type ImageInspectTarget } from './ImageInspectDialog.tsx'
 import { QuickEditDialog } from './QuickEditDialog.tsx'
+import { RedactDialog } from './RedactDialog.tsx'
 import type { QuickEditTarget } from './quick-edit.ts'
 import { UsageCostDialog } from './UsageCostDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
@@ -1176,6 +1177,7 @@ export function ImageGenPanel(props: {
           { id: 'reverse', label: tt('prompt.reverse.action'), onSelect: () => { openReversePrompt(image) } },
           { id: 'inspect', label: tt('inspect.menu'), onSelect: () => { setImageMenu(null); setInspectTarget({ dataUrl: srcOf(image), prompt: galleryViewingId === null ? (request?.prompt ?? '') : '', ...(galleryViewingId === null ? {} : { galleryId: galleryViewingId }) }) } },
           { id: 'quick-edit', label: tt('quickEdit.action'), onSelect: () => { setImageMenu(null); setQuickEditTarget({ dataUrl: srcOf(image), ...(request?.prompt ? { label: request.prompt.slice(0, 80) } : {}) }) } },
+          { id: 'redact', label: tt('redact.action'), onSelect: () => { setImageMenu(null); setPrivacyRedactTarget({ dataUrl: srcOf(image), ...(request?.prompt ? { label: request.prompt.slice(0, 80) } : {}) }) } },
           { id: 'image-bed', label: tt('imageBed.publishMenu'), onSelect: () => { void publishImageToBed(image, request) } },
         ],
         [
@@ -1519,6 +1521,7 @@ export function ImageGenPanel(props: {
   const [batchBusy, setBatchBusy] = useState(false)
   const [inspectTarget, setInspectTarget] = useState<ImageInspectTarget | null>(null)
   const [quickEditTarget, setQuickEditTarget] = useState<QuickEditTarget | null>(null)
+  const [privacyRedactTarget, setPrivacyRedactTarget] = useState<QuickEditTarget | null>(null)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [comparison, setComparison] = useState<ComparisonSession | null>(null)
@@ -1710,7 +1713,7 @@ export function ImageGenPanel(props: {
     })
     .filter(entry => galleryRatio === 'all' || normalizeSize(entry.size) === galleryRatio)
     .filter(entry => galleryTagFilter === null || (entry.tags ?? []).includes(galleryTagFilter))
-    .filter(entry => galleryQuery.trim() === '' || `${entry.prompt} ${entry.model} ${(entry.tags ?? []).join(' ')}`.toLocaleLowerCase().includes(galleryQuery.trim().toLocaleLowerCase()))
+    .filter(entry => galleryQuery.trim() === '' || `${entry.prompt} ${entry.model} ${(entry.tags ?? []).join(' ')} ${entry.ocrText ?? ''}`.toLocaleLowerCase().includes(galleryQuery.trim().toLocaleLowerCase()))
     .slice()
     .sort((a, b) => gallerySort === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)
 
@@ -5765,6 +5768,16 @@ export function ImageGenPanel(props: {
                           <button
                             type="button"
                             className={css.galleryCardAction}
+                            data-gallery-redact=""
+                            title={tt('redact.menuHint')}
+                            onClick={(event) => { event.stopPropagation(); setPrivacyRedactTarget({ dataUrl: image.url, ...(entry.prompt ? { label: entry.prompt.slice(0, 80) } : {}) }) }}
+                          >
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M6 2.5v11M10 2.5v11M2.5 6h11M2.5 10h11" /></svg>
+                            {tt('redact.action')}
+                          </button>
+                          <button
+                            type="button"
+                            className={css.galleryCardAction}
                             data-gallery-guest-visibility=""
                             data-guest-hidden={entry.guestVisible === false ? '' : undefined}
                             disabled={galleryAdding}
@@ -6279,6 +6292,7 @@ export function ImageGenPanel(props: {
                   </button>
                   <button type="button" className={css.lightboxEdit} data-reverse-prompt="" onClick={() => { openReversePrompt(previewImage, preview.index) }}>{tt('prompt.reverse.action')}</button>
                   <button type="button" className={css.lightboxEdit} data-quick-edit="" title={tt('quickEdit.menuHint')} onClick={() => { setQuickEditTarget({ dataUrl: srcOf(previewImage), ...(previewProvenance?.prompt ? { label: previewProvenance.prompt.slice(0, 80) } : {}) }) }}>{tt('quickEdit.action')}</button>
+                  <button type="button" className={css.lightboxEdit} data-redact="" title={tt('redact.menuHint')} onClick={() => { setPrivacyRedactTarget({ dataUrl: srcOf(previewImage), ...(previewProvenance?.prompt ? { label: previewProvenance.prompt.slice(0, 80) } : {}) }) }}>{tt('redact.action')}</button>
                   <button type="button" className={css.lightboxEdit} onClick={addPreviewToEdit}>
                     {tt('preview.addToEdit')}
                   </button>
@@ -6358,9 +6372,10 @@ export function ImageGenPanel(props: {
         />
       ) : null}
       {active && inspectTarget !== null ? (
-        <ImageInspectDialog api={api} target={inspectTarget} onClose={() => { setInspectTarget(null) }} />
+        <ImageInspectDialog api={api} target={inspectTarget} onClose={() => { setInspectTarget(null) }} onSaved={entries => { setGallery(entries) }} />
       ) : null}
       {quickEditTarget !== null ? <QuickEditDialog target={quickEditTarget} onClose={() => { setQuickEditTarget(null) }} onSave={async (image) => { await addToGallery(image) }} /> : null}
+      {privacyRedactTarget !== null ? <RedactDialog target={privacyRedactTarget} onClose={() => { setPrivacyRedactTarget(null) }} onSave={async (image) => { await addToGallery(image) }} /> : null}
       {active && promptDiceOpen ? (
         <PromptDiceDialog
           prompt={prompt}

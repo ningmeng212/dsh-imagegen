@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { tt } from './helpers.ts'
 import type { ImageGenApi } from './api.ts'
 import type { ImageInspectMode, ImageInspectResult } from '../image-inspector.ts'
+import type { HistoryEntry } from '../protocol.ts'
 import css from './image-inspect-dialog.module.css'
 
 export interface ImageInspectTarget {
@@ -14,10 +15,11 @@ export interface ImageInspectTarget {
 
 const MODES: readonly ImageInspectMode[] = ['both', 'quality', 'ocr']
 
-export function ImageInspectDialog({ api, target, onClose }: {
+export function ImageInspectDialog({ api, target, onClose, onSaved }: {
   api: ImageGenApi
   target: ImageInspectTarget
   onClose: () => void
+  onSaved?: (entries: HistoryEntry[]) => void
 }): React.JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
@@ -26,12 +28,16 @@ export function ImageInspectDialog({ api, target, onClose }: {
   const [result, setResult] = useState<ImageInspectResult | null>(null)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [saveError, setSaveError] = useState('')
   const requestId = useRef(0)
 
   const run = async (nextMode: ImageInspectMode): Promise<void> => {
     const id = ++requestId.current
     setRunning(true)
     setError('')
+    setSaveState('idle')
+    setSaveError('')
     setResult(null)
     try {
       const next = await api.inspectImage({
@@ -86,6 +92,20 @@ export function ImageInspectDialog({ api, target, onClose }: {
   }
 
   const report = result === null ? '' : JSON.stringify(result, null, 2)
+
+  const saveOcr = async (): Promise<void> => {
+    if (result === null || target.galleryId === undefined) return
+    setSaveState('saving')
+    setSaveError('')
+    try {
+      const entries = await api.gallerySetOcr(target.galleryId, result.ocrText)
+      onSaved?.(entries)
+      setSaveState('saved')
+    } catch (caught) {
+      setSaveState('idle')
+      setSaveError(caught instanceof Error ? caught.message : String(caught))
+    }
+  }
 
   return createPortal(
     <dialog ref={dialog} className={css.dialog} aria-labelledby={heading} data-inspect-dialog=""
@@ -148,12 +168,19 @@ export function ImageInspectDialog({ api, target, onClose }: {
                   onClick={() => { void copy(result.ocrText, 'ocr') }}>
                   {copied === 'ocr' ? tt('inspect.copied') : tt('inspect.copyOcr')}
                 </button>
+                {target.galleryId !== undefined && result.ocrText.trim() !== '' ? (
+                  <button type="button" className={css.small} data-inspect-save-ocr="" disabled={saveState === 'saving'}
+                    onClick={() => { void saveOcr() }}>
+                    {saveState === 'saved' ? tt('inspect.savedOcr') : tt('inspect.saveOcr')}
+                  </button>
+                ) : null}
               </div>
               {result.ocrText === '' ? (
                 <p className={css.muted}>{tt('inspect.noText')}</p>
               ) : (
                 <pre className={css.ocrText} data-inspect-ocr="">{result.ocrText}</pre>
               )}
+              {saveError !== '' ? <p className={css.error} role="alert">{tt('inspect.failed', { error: saveError })}</p> : null}
             </section>
           </div>
         ) : null}

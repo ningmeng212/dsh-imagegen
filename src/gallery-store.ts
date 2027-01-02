@@ -12,7 +12,7 @@ import { promises as fs } from 'node:fs'
 import { pickImageMetadata } from './image-metadata.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { GALLERY_API, GALLERY_FOLDER_NAME_LIMIT, type GalleryContents, type GalleryFolder, type GalleryFolderAction, type GalleryPlacement, type GenerateMode, type HistoryEntry, type HistoryEntryInput, type TrashedEntry } from './protocol.ts'
+import { GALLERY_API, GALLERY_FOLDER_NAME_LIMIT, GALLERY_OCR_TEXT_LIMIT, type GalleryContents, type GalleryFolder, type GalleryFolderAction, type GalleryPlacement, type GenerateMode, type HistoryEntry, type HistoryEntryInput, type TrashedEntry } from './protocol.ts'
 import { sanitizeRefName } from './ref-name.ts'
 import { readThumbnail, removeThumbnail, thumbnailFileOf, writeThumbnail } from './image-thumbnails.ts'
 import { notifyImageSaved } from './storage-sync.ts'
@@ -86,6 +86,7 @@ interface StoredEntry {
   hash?: string
   refName?: string
   tags?: string[]
+  ocrText?: string
   folderId?: string
   guestVisible?: boolean
   channelId?: string
@@ -359,6 +360,7 @@ function toWire(entry: StoredEntry): HistoryEntry {
     }),
     ...refName === undefined ? {} : { refName },
     ...entry.tags === undefined ? {} : { tags: entry.tags },
+    ...entry.ocrText === undefined ? {} : { ocrText: entry.ocrText },
     ...entry.folderId === undefined ? {} : { folderId: entry.folderId },
     ...entry.guestVisible === false ? { guestVisible: false } : {},
     ...entry.channel === undefined ? {} : { channel: entry.channel },
@@ -384,6 +386,13 @@ export async function listGalleryContents(): Promise<GalleryContents> {
 
 function normalizedTags(tags: string[]): string[] {
   return [...new Set(tags.map(tag => tag.trim()).filter(Boolean))].slice(0, 20)
+}
+
+/** Trim, collapse whitespace runs and cap OCR text saved on a gallery entry. */
+export function normalizedOcrText(text: string | undefined): string | undefined {
+  if (typeof text !== 'string') return undefined
+  const cleaned = text.replace(/\s+/gu, ' ').trim().slice(0, GALLERY_OCR_TEXT_LIMIT)
+  return cleaned === '' ? undefined : cleaned
 }
 
 function requireFolder(folders: GalleryFolder[], id: string): GalleryFolder {
@@ -444,6 +453,7 @@ export async function appendGallery(input: HistoryEntryInput, placement?: Galler
       ...input.channelId === undefined ? {} : { channelId: input.channelId },
       ...input.channel === undefined ? {} : { channel: input.channel },
       ...input.workflow === undefined ? {} : { workflow: input.workflow },
+      ...normalizedOcrText(input.ocrText) === undefined ? {} : { ocrText: normalizedOcrText(input.ocrText) },
       ...input.projectId === undefined ? {} : { projectId: input.projectId },
       ...input.projectName === undefined ? {} : { projectName: input.projectName },
       ...input.slotKey === undefined ? {} : { slotKey: input.slotKey },
@@ -497,6 +507,20 @@ export async function updateGalleryTags(id: string, tags: string[]): Promise<His
     const index = await readIndex()
     const target = index.entries.find(entry => entry.id === id)
     if (target !== undefined) target.tags = normalizedTags(tags)
+    await writeIndex(index)
+    return index.entries.map(toWire)
+  })
+}
+
+/** Persist OCR text on one gallery entry (empty text clears it). */
+export async function updateGalleryOcr(id: string, text: string): Promise<HistoryEntry[]> {
+  return mutateGallery(async () => {
+    const index = await readIndex()
+    const target = index.entries.find(entry => entry.id === id)
+    if (target === undefined) throw new GalleryFolderError('gallery-entry-missing', 'Gallery entry does not exist')
+    const normalized = normalizedOcrText(text)
+    if (normalized === undefined) delete target.ocrText
+    else target.ocrText = normalized
     await writeIndex(index)
     return index.entries.map(toWire)
   })

@@ -31,7 +31,7 @@ import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCatego
 import { sanitizeRefName } from './ref-name.ts'
 import type { CanvasPresence } from './canvas-presence.ts'
 import { imageDataRoot } from './image-storage-path.ts'
-import { appendGallery, clearGallery, emptyGalleryTrash, GalleryFolderError, listGallery, listGalleryContents, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryThumb, removeGallery, restoreGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryTags, updateGalleryVisibility } from './gallery-store.ts'
+import { appendGallery, clearGallery, emptyGalleryTrash, GalleryFolderError, listGallery, listGalleryContents, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryThumb, removeGallery, restoreGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryOcr, updateGalleryTags, updateGalleryVisibility } from './gallery-store.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement, TrashedEntry } from './protocol.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
 import { buildFilePreview } from './file-preview.ts'
@@ -201,6 +201,7 @@ export interface ImageGenRoutesDeps {
     remove: (id: string) => Promise<HistoryEntry[]>
     clear: () => Promise<HistoryEntry[]>
     updateTags?: (id: string, tags: string[]) => Promise<HistoryEntry[]>
+    updateOcr?: (id: string, text: string) => Promise<HistoryEntry[]>
     updateVisibility?: (id: string, guestVisible: boolean) => Promise<HistoryEntry[]>
     updateFolders?: (request: GalleryFolderAction) => Promise<GalleryContents>
     listTrash?: () => Promise<TrashedEntry[]>
@@ -708,6 +709,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     remove: removeGallery,
     clear: clearGallery,
     updateTags: updateGalleryTags,
+    updateOcr: updateGalleryOcr,
     updateVisibility: updateGalleryVisibility,
     updateFolders: updateGalleryFolders,
     listTrash: listGalleryTrash,
@@ -2092,6 +2094,22 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try { writeJson(res, 200, { ok: true, entries: await gallery.updateTags(id, tags) }) } catch (error) { writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) }) }
+      },
+    },
+    // --------------------------------------------- gallery OCR text
+    {
+      kind: 'exact',
+      path: GALLERY_API.ocr,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const id = typeof body?.id === 'string' ? body.id : ''
+        const text = typeof body?.text === 'string' ? body.text : undefined
+        if (id === '' || text === undefined || gallery.updateOcr === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'gallery id and text are required' })
+          return
+        }
+        try { writeJson(res, 200, { ok: true, entries: await gallery.updateOcr(id, text) }) } catch (error) { writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) }) }
       },
     },
     // --------------------------------------- gallery guest visibility
