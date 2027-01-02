@@ -117,6 +117,7 @@ import { useConversationImageAttachment } from './use-conversation-image-attachm
 import { ConversationSessionPicker } from './ConversationSessionPicker.tsx'
 import { Select } from './Select.tsx'
 import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
+import { ImageInspectDialog, type ImageInspectTarget } from './ImageInspectDialog.tsx'
 import { UsageCostDialog } from './UsageCostDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { ImageMetadataDialog } from './ImageMetadataDialog.tsx'
@@ -1171,6 +1172,7 @@ export function ImageGenPanel(props: {
           ] : [{ id: 'gallery-folder-move', label: tt('gallery.folderMove'), onSelect: () => { setGalleryFolderDialog({ action: 'move', entryIds: [galleryViewingId] }) } }]),
           { id: 'conversation', label: tt('conversation.add'), onSelect: () => { addImageToConversation(image, 0) } },
           { id: 'reverse', label: tt('prompt.reverse.action'), onSelect: () => { openReversePrompt(image) } },
+          { id: 'inspect', label: tt('inspect.menu'), onSelect: () => { setImageMenu(null); setInspectTarget({ dataUrl: srcOf(image), prompt: galleryViewingId === null ? (request?.prompt ?? '') : '', ...(galleryViewingId === null ? {} : { galleryId: galleryViewingId }) }) } },
           { id: 'image-bed', label: tt('imageBed.publishMenu'), onSelect: () => { void publishImageToBed(image, request) } },
         ],
         [
@@ -1512,6 +1514,7 @@ export function ImageGenPanel(props: {
   const [matrixBusy, setMatrixBusy] = useState(false)
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
+  const [inspectTarget, setInspectTarget] = useState<ImageInspectTarget | null>(null)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [comparison, setComparison] = useState<ComparisonSession | null>(null)
@@ -5738,6 +5741,16 @@ export function ImageGenPanel(props: {
                           <button
                             type="button"
                             className={css.galleryCardAction}
+                            data-gallery-inspect=""
+                            title={tt('inspect.menuHint')}
+                            onClick={(event) => { event.stopPropagation(); setInspectTarget({ galleryId: entry.id, dataUrl: image.thumbUrl ?? image.url, prompt: entry.prompt }) }}
+                          >
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2 14 14M5.2 7h3.6M7 5.2v3.6" /></svg>
+                            {tt('inspect.card')}
+                          </button>
+                          <button
+                            type="button"
+                            className={css.galleryCardAction}
                             data-gallery-guest-visibility=""
                             data-guest-hidden={entry.guestVisible === false ? '' : undefined}
                             disabled={galleryAdding}
@@ -6328,6 +6341,9 @@ export function ImageGenPanel(props: {
           onClose={() => { setBatchOpen(false) }}
           onGenerate={rows => { void submitBatchRows(rows) }}
         />
+      ) : null}
+      {active && inspectTarget !== null ? (
+        <ImageInspectDialog api={api} target={inspectTarget} onClose={() => { setInspectTarget(null) }} />
       ) : null}
       {active && promptDiceOpen ? (
         <PromptDiceDialog
