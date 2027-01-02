@@ -1339,9 +1339,12 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     try { return window.localStorage.getItem('dsh-imagegen-canvas-peer-name') ?? '' } catch { return '' }
   })
   const [peers, setPeers] = useState<CanvasPresencePeer[]>([])
+  const [followPeerId, setFollowPeerId] = useState<string | null>(null)
   const clientIdRef = useRef<string>(`peer-${Math.random().toString(36).slice(2, 10)}`)
   const peerColor = useMemo(() => canvasPeerColor(clientIdRef.current), [])
   const displayName = peerName.trim() !== '' ? peerName.trim() : `${tt('canvas.collab.guest')}-${clientIdRef.current.slice(-4)}`
+  const cursorRef = useRef<{ x: number; y: number } | null>(null)
+  const sendPresenceRef = useRef<(() => void) | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
@@ -1439,8 +1442,10 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
         clientId, documentId, name: displayName, color: peerColor,
         selectedIds: [...selectedIdsRef.current],
         viewport: latest.viewport,
+        cursor: cursorRef.current,
       }).catch(() => { /* presence is best-effort */ })
     }
+    sendPresenceRef.current = send
     const leave = (): void => {
       void api.canvasHeartbeat({ clientId, documentId, selectedIds: [], name: displayName, color: peerColor }, true).catch(() => {})
     }
@@ -1450,6 +1455,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('pagehide', leave)
+      if (sendPresenceRef.current === send) sendPresenceRef.current = null
       leave()
     }
   }, [api, document?.id, displayName, peerColor])
@@ -1468,6 +1474,43 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     const timer = window.setInterval(() => { void poll() }, 2500)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [api, document?.id])
+
+  // Report our pointer in world space so collaborators can see where we are.
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (viewport === null) return
+    let lastSent = 0
+    let timer: number | null = null
+    const flush = (): void => {
+      timer = null
+      lastSent = Date.now()
+      sendPresenceRef.current?.()
+    }
+    const onMove = (event: PointerEvent): void => {
+      const current = documentRef.current
+      if (current === null) return
+      const bounds = viewport.getBoundingClientRect()
+      cursorRef.current = {
+        x: Math.round((event.clientX - bounds.left - current.viewport.x) / current.viewport.k),
+        y: Math.round((event.clientY - bounds.top - current.viewport.y) / current.viewport.k),
+      }
+      const elapsed = Date.now() - lastSent
+      if (elapsed >= 250) flush()
+      else if (timer === null) timer = window.setTimeout(flush, 250 - elapsed)
+    }
+    const onLeave = (): void => {
+      if (cursorRef.current === null) return
+      cursorRef.current = null
+      sendPresenceRef.current?.()
+    }
+    viewport.addEventListener('pointermove', onMove)
+    viewport.addEventListener('pointerleave', onLeave)
+    return () => {
+      viewport.removeEventListener('pointermove', onMove)
+      viewport.removeEventListener('pointerleave', onLeave)
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [])
 
   // Pull remote revisions and merge them with local pending edits so two
   // browsers don't overwrite each other's nodes.
@@ -1550,6 +1593,22 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const updateDocument = useCallback((updater: (previous: CanvasDocument) => CanvasDocument): void => {
     setDocument(previous => previous === null ? previous : updater(previous))
   }, [])
+
+  // Follow a collaborator's viewport while the follow toggle is active.
+  useEffect(() => {
+    if (followPeerId === null) return
+    const peer = peers.find(item => item.clientId === followPeerId)
+    if (peer === undefined) {
+      setFollowPeerId(current => current === followPeerId ? null : current)
+      return
+    }
+    const viewport = peer.viewport
+    if (viewport === undefined) return
+    const current = documentRef.current
+    if (current === null || current.id !== peer.documentId) return
+    if (current.viewport.x === viewport.x && current.viewport.y === viewport.y && current.viewport.k === viewport.k) return
+    updateDocument(previous => previous === null ? previous : { ...previous, viewport: { ...viewport } })
+  }, [followPeerId, peers, updateDocument])
 
   const mutate = useCallback((updater: (previous: CanvasDocument) => CanvasDocument): void => {
     beginHistory()
@@ -3304,6 +3363,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const temporaryPanTool = spacePressed || ctrlPressed
 
   const onViewportPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (followPeerId !== null) setFollowPeerId(null)
     const target = event.target instanceof Element ? event.target : null
     setContextMenu(null); setCreateMenu(null); setNodeAddMenu(null)
     if (!target?.closest('[data-canvas-no-zoom]')) { setBackgroundMenu(null); setImageMenu(null) }
@@ -3332,6 +3392,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const onWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
     const current = documentRef.current
     if (current === null) return
+    if (followPeerId !== null) setFollowPeerId(null)
     if (event.target instanceof Element && event.target.closest('[data-canvas-no-zoom]')) return
     event.preventDefault()
     const bounds = viewportRef.current?.getBoundingClientRect()
@@ -4364,7 +4425,11 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       <span className={css.topBarSpacer} />
       {peers.length > 0 ? <div className={css.collabPeers} data-canvas-collab="">
         <button type="button" className={`${css.collabAvatar} ${css.collabAvatarSelf}`} style={{ background: peerColor }} title={tt('canvas.collab.selfHint')} onClick={renamePeer}>{canvasPeerInitial(displayName)}</button>
-        {peers.slice(0, 4).map(peer => <span key={peer.clientId} className={css.collabAvatar} style={{ background: peer.color }} title={peer.selectedIds.length > 0 ? `${peer.name} · ${tt('canvas.collab.selected', { count: peer.selectedIds.length })}` : peer.name}>{canvasPeerInitial(peer.name)}</span>)}
+        {peers.slice(0, 4).map(peer => {
+          const following = followPeerId === peer.clientId
+          const title = [peer.name, peer.selectedIds.length > 0 ? tt('canvas.collab.selected', { count: peer.selectedIds.length }) : '', following ? tt('canvas.collab.stopFollow') : peer.viewport !== undefined ? tt('canvas.collab.follow') : ''].filter(Boolean).join(' · ')
+          return <button key={peer.clientId} type="button" className={`${css.collabAvatar} ${following ? css.collabAvatarFollowing : ''}`} style={{ background: peer.color }} title={title} data-collab-peer={peer.clientId} data-collab-following={following ? 'true' : 'false'} onClick={() => { setFollowPeerId(following ? null : peer.viewport !== undefined ? peer.clientId : null) }}>{canvasPeerInitial(peer.name)}</button>
+        })}
         {peers.length > 4 ? <span className={css.collabMore}>+{peers.length - 4}</span> : null}
         <span className={css.collabOnline} data-collab-online={peers.length + 1}>{tt('canvas.collab.online', { count: peers.length + 1 })}</span>
       </div> : null}
@@ -4424,6 +4489,10 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
           onRetry={retrySkillRun}
         />)}
         {renderAnnotationLinks()}
+        {peers.filter(peer => peer.cursor !== undefined).map(peer => <div key={peer.clientId} className={css.remoteCursor} style={{ left: peer.cursor!.x, top: peer.cursor!.y } as CSSProperties} data-remote-cursor={peer.clientId} aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16"><path d="M1 1l4.2 12.5 2.3-4.7 4.7-2.3z" fill={peer.color} stroke="#fff" strokeWidth="1" /></svg>
+          <span className={css.remoteCursorName} style={{ background: peer.color }}>{peer.name}</span>
+        </div>)}
       </div>
       {marqueeRect !== null ? <div className={css.marquee} style={marqueeRect} aria-hidden="true" /> : null}
       {emptyState}

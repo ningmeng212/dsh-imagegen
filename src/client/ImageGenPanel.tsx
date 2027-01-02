@@ -37,6 +37,9 @@ import { BrandKitDialog } from './BrandKitDialog.tsx'
 import { PipelineDialog } from './PipelineDialog.tsx'
 import { PortfolioDialog } from './PortfolioDialog.tsx'
 import { LongArticleDialog } from './LongArticleDialog.tsx'
+import { StoryboardDialog } from './StoryboardDialog.tsx'
+import { CharacterSheetDialog } from './CharacterSheetDialog.tsx'
+import { MAX_STORYBOARD_SHOTS } from './storyboard.ts'
 import { CharacterCardDialog } from './CharacterCardDialog.tsx'
 import { TemplateMarketDialog } from './TemplateMarketDialog.tsx'
 import { countSubscriptionUpdates, loadTemplateSubscriptions, TEMPLATE_SUBSCRIPTIONS_EVENT } from './template-subscriptions.ts'
@@ -1501,6 +1504,8 @@ export function ImageGenPanel(props: {
   const [pipelineOpen, setPipelineOpen] = useState(false)
   const [portfolioOpen, setPortfolioOpen] = useState(false)
   const [longArticleOpen, setLongArticleOpen] = useState(false)
+  const [storyboardOpen, setStoryboardOpen] = useState(false)
+  const [characterSheetOpen, setCharacterSheetOpen] = useState(false)
   const generationRef = useRef<HTMLDivElement>(null)
   useEffect(() => { setLibraryOpen(false); setPromptEditorOpen(false); setRecipeOpen(false); setTemplateMarketOpen(false); setComplianceOpen(false); setPromptDiceOpen(false) }, [workspace, tab])
   const [tasks, setTasks] = useState<GenerationTask[]>([])
@@ -4186,6 +4191,8 @@ export function ImageGenPanel(props: {
     { id: 'open-demo', group: tt('commandPalette.group.open'), label: tt('demo.title'), keywords: 'demo local preview sample no credit', disabled: workspace !== 'normal', run: () => { setDemoOpen(true) } },
     { id: 'open-pipeline', group: tt('commandPalette.group.open'), label: tt('pipeline.title'), keywords: 'pipeline workflow automation steps background watermark batch', disabled: workspace !== 'normal', run: () => { setPipelineOpen(true) } },
     { id: 'open-long-article', group: tt('commandPalette.group.open'), label: tt('longArticle.title'), keywords: 'article long text illustration sections blog', disabled: workspace !== 'normal', run: () => { setLongArticleOpen(true) } },
+    { id: 'open-storyboard', group: tt('commandPalette.group.open'), label: tt('storyboard.title'), keywords: 'storyboard shots film script scene list', disabled: workspace !== 'normal', run: () => { setStoryboardOpen(true) } },
+    { id: 'open-character-sheet', group: tt('commandPalette.group.open'), label: tt('characterSheet.title'), keywords: 'character sheet profile turnaround expressions', disabled: workspace !== 'normal', run: () => { setCharacterSheetOpen(true) } },
     { id: 'open-help-center', group: tt('commandPalette.group.open'), label: tt('helpCenter.title'), keywords: 'help guide faq documentation shortcuts', run: () => { setHelpCenterOpen(true) } },
     { id: 'toggle-privacy', group: tt('commandPalette.group.toggle'), label: `${tt('commandPalette.privacy')} · ${tt(privacyMode ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'privacy hide show', run: () => { setPrivacyMode(value => !value) } },
     { id: 'toggle-smart-route', group: tt('commandPalette.group.toggle'), label: `${tt('smartRoute.toggle')} · ${tt(smartRoute ? 'qualityTier.enabled' : 'qualityTier.disabled')}`, keywords: 'smart route auto model', run: toggleSmartRoute },
@@ -5382,6 +5389,16 @@ export function ImageGenPanel(props: {
                   onClick={() => { setLongArticleOpen(true) }}>
                   {tt('longArticle.button')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-storyboard-open=""
+                  title={tt('storyboard.hint', { max: MAX_STORYBOARD_SHOTS })}
+                  onClick={() => { setStoryboardOpen(true) }}>
+                  {tt('storyboard.button')}
+                </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-character-sheet-open=""
+                  title={tt('characterSheet.hint')}
+                  onClick={() => { setCharacterSheetOpen(true) }}>
+                  {tt('characterSheet.button')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-demo-open=""
                   title={tt('demo.openHint')}
                   onClick={() => { setDemoOpen(true) }}>
@@ -6411,7 +6428,7 @@ export function ImageGenPanel(props: {
         <ImageInspectDialog api={api} target={inspectTarget} onClose={() => { setInspectTarget(null) }} onSaved={entries => { setGallery(entries) }} />
       ) : null}
       {quickEditTarget !== null ? <QuickEditDialog target={quickEditTarget} onClose={() => { setQuickEditTarget(null) }} onSave={async (image) => { await addToGallery(image) }} /> : null}
-      {privacyRedactTarget !== null ? <RedactDialog target={privacyRedactTarget} onClose={() => { setPrivacyRedactTarget(null) }} onSave={async (image) => { await addToGallery(image) }} /> : null}
+      {privacyRedactTarget !== null ? <RedactDialog target={privacyRedactTarget} api={api} onClose={() => { setPrivacyRedactTarget(null) }} onSave={async (image) => { await addToGallery(image) }} /> : null}
       {active && promptDiceOpen ? (
         <PromptDiceDialog
           prompt={prompt}
@@ -6600,6 +6617,41 @@ export function ImageGenPanel(props: {
             detail,
           }}
           onClose={() => { setLongArticleOpen(false) }}
+        />
+      ) : null}
+      {storyboardOpen ? (
+        <StoryboardDialog
+          api={api}
+          request={{
+            mode: 'text',
+            model: smartRoute ? 'auto' : model,
+            ...(smartRoute ? { autoRoute: true } : {}),
+            ...(!smartRoute && modelChannelId !== '' ? { channelId: modelChannelId } : {}),
+            size,
+            quality,
+            ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+            n: count,
+            detail,
+          }}
+          onClose={() => { setStoryboardOpen(false) }}
+        />
+      ) : null}
+      {characterSheetOpen ? (
+        <CharacterSheetDialog
+          api={api}
+          request={{
+            mode: 'text',
+            model: smartRoute ? 'auto' : model,
+            ...(smartRoute ? { autoRoute: true } : {}),
+            ...(!smartRoute && modelChannelId !== '' ? { channelId: modelChannelId } : {}),
+            size,
+            quality,
+            ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+            n: count,
+            detail,
+          }}
+          onSaveImage={async (image) => { await addToGallery(image) }}
+          onClose={() => { setCharacterSheetOpen(false) }}
         />
       ) : null}
       {helpCenterOpen ? <HelpCenterDialog onClose={() => { setHelpCenterOpen(false) }} /> : null}

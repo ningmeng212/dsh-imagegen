@@ -45,6 +45,10 @@ export class CanvasPresence {
 
   private register(payload: CanvasPeerPresencePayload, now: number): CanvasPresencePeer {
     const previous = this.clients.get(payload.clientId)
+    const rawCursor = payload.cursor
+    const cursor = rawCursor !== undefined && rawCursor !== null && Number.isFinite(rawCursor.x) && Number.isFinite(rawCursor.y)
+      ? { x: Math.round(rawCursor.x), y: Math.round(rawCursor.y) }
+      : rawCursor === null ? undefined : previous?.cursor
     const entry: CanvasPresencePeer = {
       clientId: payload.clientId,
       name: typeof payload.name === 'string' && payload.name.trim() !== '' ? payload.name.trim().slice(0, 40) : previous?.name ?? '访客',
@@ -52,6 +56,7 @@ export class CanvasPresence {
       documentId: payload.documentId,
       selectedIds: payload.selectedIds.filter((id): id is string => typeof id === 'string'),
       ...(payload.viewport !== undefined ? { viewport: payload.viewport } : previous?.viewport !== undefined ? { viewport: previous.viewport } : {}),
+      ...(cursor !== undefined ? { cursor } : {}),
       updatedAt: now,
     }
     this.clients.set(payload.clientId, entry)
