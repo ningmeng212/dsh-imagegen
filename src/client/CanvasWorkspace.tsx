@@ -12,7 +12,7 @@ import {
   Layers, Map as MapIcon, Maximize, Maximize2, MousePointer2, Palette, Pencil, Plus, Redo2, Scissors, SendHorizonal, Sparkles, Star,
   SquareDashedMousePointer, Trash2, Type, Undo2, Upload, Wand2, Wallpaper, X,
 } from 'lucide-react'
-import type { CanvasAnnotation, CanvasAssetRef, CanvasConnection, CanvasDocument, CanvasFileKind, CanvasLayerInfo, CanvasLayerPlanItem, CanvasNode, CanvasRect, CanvasSkillConfigApplyResult, CanvasSkillConfigField, CanvasSkillConfigSaveResult, CanvasSkillConfigStep, CanvasSkillConfigView, CanvasSkillDescriptor, CanvasSkillLibrary, CanvasSkillOutput, CanvasSkillRunRequest, CanvasSkillTask, CanvasSketchStroke, GenerateRequest, GenerationTask, HistoryEntry } from '../protocol.ts'
+import type { CanvasAnnotation, CanvasAssetRef, CanvasConnection, CanvasDocument, CanvasFileKind, CanvasLayerInfo, CanvasLayerPlanItem, CanvasNode, CanvasRect, CanvasSkillConfigApplyResult, CanvasSkillConfigField, CanvasSkillConfigSaveResult, CanvasSkillConfigStep, CanvasSkillConfigView, CanvasSkillDescriptor, CanvasSkillLibrary, CanvasSkillOutput, CanvasSkillRunRequest, CanvasSkillTask, CanvasSketchStroke, CanvasPresencePeer, GenerateRequest, GenerationTask, HistoryEntry } from '../protocol.ts'
 import type { ImageGenApi } from './api.ts'
 import { EDIT_REFERENCE_LIMIT, upstreamEditReferenceLimit } from '../edit-reference-policy.ts'
 import { errorMessage, tt } from './helpers.ts'
@@ -27,6 +27,7 @@ import type { ImageModelGroup } from './settings-scope.ts'
 import { CanvasFileBody, CanvasFileOverlay, fileKindLabel, fileKindOfAsset, fileSizeLabel } from './CanvasFilePreview.tsx'
 import { DotFieldBackground, DotGridBackground, FaultyTerminalBackground, FloatingLinesBackground, FlowBackground, GalaxyBackground, LiquidEtherBackground, ShapeGridBackground, SilkBackground, WavesBackground } from './CanvasBackgrounds.tsx'
 import { Select } from './Select.tsx'
+import { canvasPeerColor, canvasPeerInitial, mergeCanvasDocuments } from '../canvas-collab.ts'
 import css from './canvas-workspace.module.css'
 
 type CanvasTool = 'select' | 'pan'
@@ -1334,6 +1335,13 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const [renamingTitle, setRenamingTitle] = useState(false)
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false)
   const [saveState, setSaveState] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading')
+  const [peerName, setPeerName] = useState<string>(() => {
+    try { return window.localStorage.getItem('dsh-imagegen-canvas-peer-name') ?? '' } catch { return '' }
+  })
+  const [peers, setPeers] = useState<CanvasPresencePeer[]>([])
+  const clientIdRef = useRef<string>(`peer-${Math.random().toString(36).slice(2, 10)}`)
+  const peerColor = useMemo(() => canvasPeerColor(clientIdRef.current), [])
+  const displayName = peerName.trim() !== '' ? peerName.trim() : `${tt('canvas.collab.guest')}-${clientIdRef.current.slice(-4)}`
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
@@ -1384,6 +1392,10 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const marqueeRef = useRef<MarqueeState | null>(null)
   const panFrameRef = useRef<number | null>(null)
   const syncedRef = useRef('')
+  /** JSON of the last server document this browser saw; merge base for collab. */
+  const baseRef = useRef('')
+  const saveStateRef = useRef(saveState)
+  saveStateRef.current = saveState
   const processedTasks = useRef(new Set<string>())
   const processedImport = useRef('')
   const localTaskIds = useRef(new Set<string>())
@@ -1402,10 +1414,99 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const current = documentRef.current
-      void api.canvasPresence(current === null ? null : { document: current, selectedIds: [...selectedIds] }).catch(() => { /* non-critical mirror */ })
+      void api.canvasPresence(current === null ? null : {
+        document: current,
+        selectedIds: [...selectedIds],
+        clientId: clientIdRef.current,
+        name: displayName,
+        color: peerColor,
+      }).catch(() => { /* non-critical mirror */ })
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [api, document, selectedIds])
+  }, [api, document, selectedIds, displayName, peerColor])
+
+  // Collaborative canvas: heartbeat our presence while a document is open so
+  // other browsers can show who is here and what they have selected.
+  useEffect(() => {
+    const current = document
+    if (current === null) return
+    const clientId = clientIdRef.current
+    const documentId = current.id
+    const send = (): void => {
+      const latest = documentRef.current
+      if (latest === null || latest.id !== documentId) return
+      void api.canvasHeartbeat({
+        clientId, documentId, name: displayName, color: peerColor,
+        selectedIds: [...selectedIdsRef.current],
+        viewport: latest.viewport,
+      }).catch(() => { /* presence is best-effort */ })
+    }
+    const leave = (): void => {
+      void api.canvasHeartbeat({ clientId, documentId, selectedIds: [], name: displayName, color: peerColor }, true).catch(() => {})
+    }
+    send()
+    const timer = window.setInterval(send, 5000)
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [api, document?.id, displayName, peerColor])
+
+  useEffect(() => {
+    const documentId = document?.id
+    if (documentId === undefined) return
+    let cancelled = false
+    const poll = async (): Promise<void> => {
+      try {
+        const list = await api.canvasPeers(documentId)
+        if (!cancelled) setPeers(list.filter(peer => peer.clientId !== clientIdRef.current))
+      } catch { /* transient */ }
+    }
+    void poll()
+    const timer = window.setInterval(() => { void poll() }, 2500)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [api, document?.id])
+
+  // Pull remote revisions and merge them with local pending edits so two
+  // browsers don't overwrite each other's nodes.
+  useEffect(() => {
+    const documentId = document?.id
+    if (documentId === undefined) return
+    let cancelled = false
+    let busy = false
+    const poll = async (): Promise<void> => {
+      if (cancelled || busy || saveStateRef.current === 'saving') return
+      busy = true
+      try {
+        const server = await api.canvasRead(documentId)
+        if (cancelled) return
+        const baseJson = baseRef.current
+        if (baseJson === '') { baseRef.current = JSON.stringify(server); return }
+        if (JSON.stringify(server) === baseJson) return
+        const local = documentRef.current
+        if (local === null || local.id !== documentId) return
+        const base = JSON.parse(baseJson) as CanvasDocument
+        const merged = mergeCanvasDocuments(base, local, server)
+        baseRef.current = JSON.stringify(server)
+        const mergedKey = JSON.stringify(merged)
+        const serverKey = JSON.stringify(server)
+        setDocument(current => {
+          if (current === null || current.id !== server.id) return current
+          if (JSON.stringify(current) === mergedKey) return current
+          return merged
+        })
+        if (mergedKey === serverKey) {
+          syncedRef.current = mergedKey
+          if (saveStateRef.current !== 'loading') setSaveState('saved')
+        }
+      } catch { /* retry on next tick */ }
+      finally { busy = false }
+    }
+    const timer = window.setInterval(() => { void poll() }, 2000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [api, document?.id])
 
   // ------------------------------------------------------------ utilities
 
@@ -2961,6 +3062,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       setProjects(created === null ? list : [summaryOf(first)])
       setDocument(normalizeConfigNodeSizes(first))
       syncedRef.current = JSON.stringify(created ?? first)
+      baseRef.current = JSON.stringify(created ?? first)
       setSaveState('saved')
     }).catch(caught => { if (!disposed) { setError(caught instanceof Error ? caught.message : String(caught)); setSaveState('error') } })
     return () => { disposed = true }
@@ -2968,31 +3070,40 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
 
   useEffect(() => {
     if (document === null || saveState === 'loading') return
-    const key = JSON.stringify(document)
+    const local = document
+    const key = JSON.stringify(local)
     if (key === syncedRef.current) return
     setSaveState('saving')
     const timer = window.setTimeout(() => {
-      const saveWithRetry = async (): Promise<CanvasDocument> => {
+      const saveWithRetry = async (): Promise<{ next: CanvasDocument; base: string; sent: CanvasDocument }> => {
         try {
-          return await api.canvasSave(document, document.revision)
+          const next = await api.canvasSave(local, local.revision)
+          return { next, base: JSON.stringify(next), sent: local }
         } catch (caught) {
-          // Another window saved the same canvas meanwhile: rebase on the
-          // server revision and retry once so concurrent editing self-heals.
+          // Another window saved the same canvas meanwhile: merge both sides
+          // against the last server document we saw, then save the merge on
+          // top of the fresh revision.
           const message = caught instanceof Error ? caught.message : String(caught)
           if (!message.includes('其他窗口')) throw caught
-          const server = await api.canvasRead(document.id)
-          return await api.canvasSave(document, server.revision)
+          const server = await api.canvasRead(local.id)
+          const baseDoc = baseRef.current !== '' ? JSON.parse(baseRef.current) as CanvasDocument : null
+          const merged = mergeCanvasDocuments(baseDoc, local, server)
+          const next = await api.canvasSave(merged, server.revision)
+          return { next, base: JSON.stringify(next), sent: merged }
         }
       }
-      void saveWithRetry().then(next => {
+      void saveWithRetry().then(({ next, base, sent }) => {
         // A save may finish while a local operation (such as poster editing)
-        // added nodes. Keep those edits and carry forward only the server revision.
-        // Also ignore responses from a canvas the user has already left.
+        // added nodes. Rebase those extra edits on the saved document instead
+        // of discarding them. Also ignore responses from a canvas the user has
+        // already left.
         if (documentRef.current?.id !== next.id) return
+        baseRef.current = base
         syncedRef.current = JSON.stringify(next)
         setDocument(current => {
           if (current === null || current.id !== next.id) return current
-          return JSON.stringify(current) === key ? next : { ...current, revision: next.revision }
+          if (JSON.stringify(current) === key) return next
+          return mergeCanvasDocuments(sent, current, next)
         })
         setProjects(previous => {
           const favorite = previous.find(item => item.id === next.id)?.favorite === true
@@ -3492,8 +3603,8 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       const created = await api.canvasCreate(tt('canvas.untitled'))
       const next = seedDocument(created)
       setProjects(previous => [summaryOf(next), ...previous])
-      setDocument(next); setSelectedIds(new Set()); setSelectedConnectionId(null)
-      syncedRef.current = JSON.stringify(created); setSaveState('saved')
+      setDocument(next); setSelectedIds(new Set()); setSelectedConnectionId(null); setPeers([])
+      syncedRef.current = JSON.stringify(created); baseRef.current = JSON.stringify(created); setSaveState('saved')
       pastRef.current = []; futureRef.current = []; setHistoryVersion(version => version + 1)
     } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)) }
   }, [api, seedDocument])
@@ -3501,8 +3612,8 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const selectProject = useCallback(async (id: string): Promise<void> => {
     try {
       const next = await api.canvasRead(id)
-      setDocument(normalizeConfigNodeSizes(next)); setSelectedIds(new Set()); setSelectedConnectionId(null)
-      syncedRef.current = JSON.stringify(next); setSaveState('saved')
+      setDocument(normalizeConfigNodeSizes(next)); setSelectedIds(new Set()); setSelectedConnectionId(null); setPeers([])
+      syncedRef.current = JSON.stringify(next); baseRef.current = JSON.stringify(next); setSaveState('saved')
       pastRef.current = []; futureRef.current = []; setHistoryVersion(version => version + 1)
     } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)) }
   }, [api])
@@ -3511,6 +3622,15 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const favoriteProjects = projects.filter(project => project.favorite === true)
   const otherProjects = projects.filter(project => project.favorite !== true)
   const currentFavorite = currentProject?.favorite === true
+
+  const renamePeer = useCallback((): void => {
+    const next = window.prompt(tt('canvas.collab.namePrompt'), displayName)
+    if (next === null) return
+    const name = next.trim().slice(0, 20)
+    if (name === '') return
+    setPeerName(name)
+    try { window.localStorage.setItem('dsh-imagegen-canvas-peer-name', name) } catch { /* storage unavailable */ }
+  }, [displayName])
 
   const toggleCurrentFavorite = useCallback(async (): Promise<void> => {
     const current = documentRef.current
@@ -3622,6 +3742,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     const metadata = nodeMetadata(node)
     const isSelected = selectedIds.has(node.id)
     const isRelated = relatedIds.has(node.id)
+    const remoteEditor = peers.find(peer => peer.selectedIds.includes(node.id)) ?? null
     const asset = assetOf(node)
     const isGenerating = node.type === 'image' && metadata.status === 'generating'
     const isError = node.type === 'image' && metadata.status === 'error'
@@ -3651,8 +3772,8 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       key={node.id}
       data-node-id={node.id}
       data-annotating={annotating ? '' : undefined}
-      className={`${css.node} ${isSketch ? css.sketchNode : isConfig ? css.configNode : isTextual ? css.textNode : css.imageNode} ${isSelected ? css.nodeSelected : ''} ${isRelated ? css.nodeRelated : ''} ${isConnectTarget ? css.nodeConnectTarget : ''}`}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+      className={`${css.node} ${isSketch ? css.sketchNode : isConfig ? css.configNode : isTextual ? css.textNode : css.imageNode} ${isSelected ? css.nodeSelected : ''} ${isRelated ? css.nodeRelated : ''} ${isConnectTarget ? css.nodeConnectTarget : ''} ${remoteEditor !== null ? css.nodeRemoteSelected : ''}`}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height, ...(remoteEditor !== null ? { '--peer-color': remoteEditor.color } : {}) } as CSSProperties}
       onPointerDown={event => handleNodePointerDown(event, node.id)}
       onDoubleClick={event => {
         if (!hasImage || node.type !== 'image') return
@@ -4241,6 +4362,12 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
           />
         : <button type="button" className={css.titleButton} onDoubleClick={() => setRenamingTitle(true)} title={tt('canvas.renameHint')}>{document?.title ?? ''}</button>}
       <span className={css.topBarSpacer} />
+      {peers.length > 0 ? <div className={css.collabPeers} data-canvas-collab="">
+        <button type="button" className={`${css.collabAvatar} ${css.collabAvatarSelf}`} style={{ background: peerColor }} title={tt('canvas.collab.selfHint')} onClick={renamePeer}>{canvasPeerInitial(displayName)}</button>
+        {peers.slice(0, 4).map(peer => <span key={peer.clientId} className={css.collabAvatar} style={{ background: peer.color }} title={peer.selectedIds.length > 0 ? `${peer.name} · ${tt('canvas.collab.selected', { count: peer.selectedIds.length })}` : peer.name}>{canvasPeerInitial(peer.name)}</span>)}
+        {peers.length > 4 ? <span className={css.collabMore}>+{peers.length - 4}</span> : null}
+        <span className={css.collabOnline} data-collab-online={peers.length + 1}>{tt('canvas.collab.online', { count: peers.length + 1 })}</span>
+      </div> : null}
       <span className={css.saveState} data-state={saveState}>{saveState === 'saving' ? tt('canvas.saving') : saveState === 'saved' ? tt('canvas.saved') : saveState === 'error' ? tt('canvas.saveFailed') : tt('canvas.loading')}</span>
     </header>
 

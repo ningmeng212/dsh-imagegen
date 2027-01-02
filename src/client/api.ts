@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, INSPECT_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type BackupExportResult, type BackupFileInfo, type BackupRestoreResult, type BackupScope, type BackupSource, type DataFolderId, type DataFolderListing, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPresencePayload, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
+import { BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, INSPECT_API, LEGACY_IMPORT_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REVERSE_PROMPT_API, STORAGE_API, STORAGE_USAGE_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, type BackupExportResult, type BackupFileInfo, type BackupRestoreResult, type BackupScope, type BackupSource, type DataFolderId, type DataFolderListing, type LegacyImportPreview, type LegacyImportResult, type PptRunRequest, type PptRuntimeStatus, type PromptVersion, type PromptVersionInput, type ImageRecipe, type ImageRecipeInput, type StorageUsage, type ReversePromptRequest, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasPeerPresencePayload, type CanvasPresencePayload, type CanvasPresencePeer, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasSummary, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type GenerationTask, type GenerationTaskSummary, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type TrashedEntry, type TrashKind, type UpdateInfo, type UsageCounters } from '../protocol.ts'
 import { SHARE_API } from '../protocol.ts'
 import type { ChannelHealthSummary } from '../channel-health.ts'
 import { STORAGE_AUDIT_API, STORAGE_CLEAN_API, type StorageAudit, type StorageCleanAction, type StorageCleanResult } from '../protocol.ts'
@@ -633,9 +633,21 @@ export class ImageGenApi {
   }
 
   /** Mirror the active canvas and selection so Agent tools can read them. */
-  async canvasPresence(payload: CanvasPresencePayload | null): Promise<void> {
-    const response = await fetch(CANVAS_API.presence, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload === null ? { clear: true } : payload) })
+  async canvasPresence(payload: CanvasPresencePayload | null, clientId?: string): Promise<void> {
+    const response = await fetch(CANVAS_API.presence, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload === null ? { clear: true, ...(clientId !== undefined ? { clientId } : {}) } : payload) })
     await readEnvelope<{ ok: true }>(response)
+  }
+
+  /** Lightweight presence heartbeat for the collaborative canvas. */
+  async canvasHeartbeat(payload: CanvasPeerPresencePayload, clear = false): Promise<void> {
+    const response = await fetch(CANVAS_API.presence, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(clear ? { clear: true, clientId: payload.clientId } : payload), keepalive: true })
+    await readEnvelope<{ ok: true }>(response)
+  }
+
+  /** Active collaborators on one canvas. */
+  async canvasPeers(documentId: string): Promise<CanvasPresencePeer[]> {
+    const response = await fetch(CANVAS_API.presenceList, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ documentId }) })
+    return (await readEnvelope<{ ok: true; peers: CanvasPresencePeer[] }>(response)).peers
   }
 
   async canvasUpload(dataUrl: string, width: number, height: number, meta: { origin?: string; originId?: string; entryId?: string; imageIndex?: number } = {}): Promise<CanvasAssetRef> {
