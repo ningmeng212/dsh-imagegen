@@ -160,7 +160,7 @@ test('MCP endpoint supports initialize, tools/list, and tools/call with the same
   assert.equal(init.body.result.capabilities.tools.listChanged, false)
 
   const tools = await invoke(mcp, { body: { jsonrpc: '2.0', id: 2, method: 'tools/list' }, headers: auth, ...owner })
-  assert.deepEqual(tools.body.result.tools.map(tool => tool.name), ['generate_image', 'list_models'])
+  assert.deepEqual(tools.body.result.tools.map(tool => tool.name), ['generate_image', 'list_models', 'list_history', 'search_gallery'])
 
   const call = await invoke(mcp, {
     body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'generate_image', arguments: { prompt: 'a cat', model: 'test-model', size: '1024x1024' } } },
@@ -171,6 +171,13 @@ test('MCP endpoint supports initialize, tools/list, and tools/call with the same
   assert.equal(captured.size, '1:1')
   assert.equal(call.body.result.content[0].type, 'text')
   assert.deepEqual(call.body.result.content[1], { type: 'image', data: 'BBBB', mimeType: 'image/png' })
+
+  const history = await invoke(mcp, {
+    body: { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'list_history', arguments: { limit: 5 } } },
+    headers: auth, ...owner,
+  })
+  assert.equal(history.status, 200)
+  assert.ok(Array.isArray(history.body.result.structuredContent.entries))
 
   const notification = await invoke(mcp, {
     body: { jsonrpc: '2.0', method: 'notifications/initialized' }, headers: auth, ...owner,

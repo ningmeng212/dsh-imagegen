@@ -4209,6 +4209,8 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
             const result = await runtime.run(resolved.request)
             return { images: result.images, model: resolved.request.model }
           },
+          listHistory: async () => await history.list(),
+          listGallery: async () => await gallery.list(),
         })
         if (reply.status === 202) {
           res.writeHead(202, { 'content-type': 'application/json; charset=utf-8' })

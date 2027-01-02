@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { handleMcpRequest } from '../src/mcp-server.ts'
+import { handleMcpRequest, selectMcpEntries } from '../src/mcp-server.ts'
 
 function context(overrides = {}) {
   return {
@@ -35,7 +35,7 @@ test('MCP initialize, ping, and tool listing use JSON-RPC 2.0', async () => {
   assert.deepEqual(ping.body.result, {})
 
   const listed = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, context())
-  assert.deepEqual(listed.body.result.tools.map(tool => tool.name), ['generate_image', 'list_models'])
+  assert.deepEqual(listed.body.result.tools.map(tool => tool.name), ['generate_image', 'list_models', 'list_history', 'search_gallery'])
   assert.deepEqual(listed.body.result.tools[0].inputSchema.required, ['prompt'])
 })
 
@@ -92,4 +92,84 @@ test('MCP rejects invalid JSON-RPC envelopes and unknown methods', async () => {
   assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: {}, method: 'ping' }, context())).body.error.code, -32600)
   const unknown = await handleMcpRequest({ jsonrpc: '2.0', id: 8, method: 'resources/list' }, context())
   assert.equal(unknown.body.error.code, -32601)
+})
+
+const storedEntries = [
+  {
+    id: 'g1', createdAt: 100, mode: 'text', model: 'model-a',
+    prompt: 'a red fox in snow', images: [{}, {}], tags: ['fox', 'snow'], folderId: 'folder-1',
+    ocrText: 'WINTER SALE',
+  },
+  {
+    id: 'g2', createdAt: 300, mode: 'edit', model: 'model-b',
+    prompt: 'city at night', title: 'Neon City', images: [{}], tags: ['city'],
+  },
+  {
+    id: 'g3', createdAt: 200, mode: 'text', model: 'model-a',
+    prompt: 'quiet forest', images: [{}], tags: ['forest'],
+    ocrText: 'x'.repeat(300),
+  },
+]
+
+test('MCP list_history returns compact newest-first metadata', async () => {
+  const reply = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'list_history', arguments: {} } },
+    context({ listHistory: async () => storedEntries }),
+  )
+  const entries = reply.body.result.structuredContent.entries
+  assert.deepEqual(entries.map(entry => entry.id), ['g2', 'g3', 'g1'])
+  assert.equal(entries[0].images, 1)
+  assert.equal(entries[0].title, 'Neon City')
+  assert.equal(entries[1].model, 'model-a')
+  assert.equal(entries[1].ocrText.length, 241)
+  assert.ok(entries[1].ocrText.endsWith('…'))
+  assert.equal(entries[2].prompt, 'a red fox in snow')
+  assert.ok(reply.body.result.content[0].text.includes('"id": "g2"'))
+})
+
+test('MCP search_gallery filters by text, OCR, tag and limit', async () => {
+  const galleryContext = context({ listGallery: async () => storedEntries })
+  const call = async args => (await handleMcpRequest(
+    { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'search_gallery', arguments: args } },
+    galleryContext,
+  )).body.result
+
+  const byText = await call({ query: 'winter' })
+  assert.deepEqual(byText.structuredContent.entries.map(entry => entry.id), ['g1'])
+
+  const byOcr = await call({ query: 'forest' })
+  assert.deepEqual(byOcr.structuredContent.entries.map(entry => entry.id), ['g3'])
+
+  const byTag = await call({ tag: 'CITY' })
+  assert.deepEqual(byTag.structuredContent.entries.map(entry => entry.id), ['g2'])
+
+  const limited = await call({ limit: 1 })
+  assert.equal(limited.structuredContent.entries.length, 1)
+  assert.equal(limited.structuredContent.entries[0].id, 'g2')
+
+  const none = await call({ query: 'not-present' })
+  assert.equal(none.structuredContent.entries.length, 0)
+  assert.equal(none.content[0].text, 'No matching entries.')
+})
+
+test('MCP read tools report unavailable stores and selection clamps limits', async () => {
+  const unavailable = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'list_history', arguments: {} } },
+    context(),
+  )
+  assert.equal(unavailable.body.result.isError, true)
+  assert.match(unavailable.body.result.content[0].text, /not available/)
+
+  const failed = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'list_history', arguments: {} } },
+    context({ listHistory: async () => { throw new Error('disk broken') } }),
+  )
+  assert.equal(failed.body.result.isError, true)
+  assert.match(failed.body.result.content[0].text, /disk broken/)
+
+  assert.equal(selectMcpEntries(storedEntries, { limit: 0 }, 10).length, 1)
+  assert.equal(selectMcpEntries(storedEntries, { limit: 999 }, 10).length, 3)
+  assert.equal(selectMcpEntries(storedEntries, {}, 2).length, 2)
+  assert.equal(selectMcpEntries(storedEntries, { query: 'COMBO' }).length, 0)
+  assert.equal(selectMcpEntries([{ id: 'x', createdAt: 1, mode: 'text', model: 'm', prompt: 'p', images: [] }], {}).length, 1)
 })
