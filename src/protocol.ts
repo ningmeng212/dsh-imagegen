@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.78.0'
+export const PLUGIN_VERSION = '1.79.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -621,6 +621,9 @@ export const GALLERY_API = {
 
 /** AI image inspection (QA score, issues, OCR text) over the configured vision model. */
 export const INSPECT_API = '/api/dsh-imagegen/image/inspect' as const
+
+/** In-memory per-channel success/latency stats for the settings health panel. */
+export const CHANNEL_HEALTH_API = '/api/dsh-imagegen/channel-health' as const
 
 /** Result of one AI gallery-organizing batch (up to 6 entries). */
 export interface GalleryOrganizeResult {
