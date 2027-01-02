@@ -8,7 +8,7 @@
  * it directly.
  */
 
-import { isChatCompletionsUrl, isModelScopeInference, resolveChannelProtocol, type ChannelProtocolPreference, type GeneratedImage, type GenerateRequest, type GenerateResult } from './protocol.ts'
+import { isChatCompletionsUrl, isModelScopeInference, resolveChannelProtocol, type ChannelProtocolPreference, type GeneratedImage, type GenerateRequest, type GenerateResult, type GeneratedVideo, type VideoGenerateRequest, type VideoGenerateResult } from './protocol.ts'
 import { detectImageMime } from './image-format.ts'
 import { imageDimensions } from './image-dimensions.ts'
 import { describeModel, familyIdOf, geminiImageSizeCap, isNanoBanana3, modelFamily, normalizeNativeQualityTier, promptCharLimit } from './model-catalog.ts'
@@ -2295,5 +2295,332 @@ function extensionOf(mime: string): string {
     case 'image/gif': return 'gif'
     case 'image/png':
     default: return 'png'
+  }
+}
+
+
+/** Video generation via the OpenAI-compatible Videos API (`POST /videos`,
+ *  poll `GET /videos/{id}`, download `/videos/{id}/content`) or a Grok-style
+ *  JSON endpoint (`POST /videos/generations`). The returned bytes are
+ *  normalized to base64; the route persists them on disk so the browser only
+ *  streams the stored file. */
+const VIDEO_MAX_BYTES = 120 * 1024 * 1024
+const VIDEO_POLL_INTERVAL_MS = 3_000
+const VIDEO_POLL_TIMEOUT_MS = 600_000
+const VIDEO_SUBMIT_TIMEOUT_MS = 120_000
+const VIDEO_POLL_REQUEST_TIMEOUT_MS = 60_000
+const VIDEO_DOWNLOAD_TIMEOUT_MS = 180_000
+
+const OPENAI_VIDEO_SIZES: Readonly<Record<string, string>> = {
+  '16:9': '1280x720',
+  '9:16': '720x1280',
+  '1:1': '1024x1024',
+  '4:3': '1024x768',
+  '3:4': '768x1024',
+}
+
+function videoRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function videoTaskIdOf(payload: unknown, depth = 0): string | undefined {
+  const record = videoRecord(payload)
+  if (record === undefined || depth > 3) return undefined
+  for (const key of ['id', 'video_id', 'videoId', 'task_id', 'taskId', 'request_id', 'requestId']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  for (const key of ['data', 'result', 'task', 'output']) {
+    const nested = videoTaskIdOf(record[key], depth + 1)
+    if (nested !== undefined) return nested
+  }
+  return undefined
+}
+
+function videoStatusOf(payload: unknown): string | undefined {
+  const record = videoRecord(payload)
+  if (record === undefined) return undefined
+  for (const key of ['status', 'state', 'task_status', 'taskStatus']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim().toLowerCase()
+  }
+  const nested = videoRecord(record.data) ?? videoRecord(record.result) ?? videoRecord(record.task)
+  if (nested !== undefined) return videoStatusOf(nested)
+  return undefined
+}
+
+function videoUrlOf(payload: unknown, depth = 0, underVideo = false): string | undefined {
+  if (depth > 5) return undefined
+  if (typeof payload === 'string') {
+    return underVideo && /^(https?:\/\/|\/|data:video\/)/i.test(payload) ? payload : undefined
+  }
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      const found = videoUrlOf(item, depth + 1, underVideo)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  const record = videoRecord(payload)
+  if (record === undefined) return undefined
+  for (const key of ['video_url', 'videoUrl', 'url']) {
+    const value = record[key]
+    if (typeof value === 'string' && (underVideo || key !== 'url' || /^(https?:\/\/|\/|data:video\/)/i.test(value)) && value.trim() !== '') return value.trim()
+  }
+  for (const key of ['video', 'output', 'result', 'data', 'content', 'assets', 'files']) {
+    if (!(key in record)) continue
+    const found = videoUrlOf(record[key], depth + 1, underVideo || key === 'video')
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+function videoDurationOf(payload: unknown, fallback: string | undefined): number | undefined {
+  const record = videoRecord(payload)
+  if (record !== undefined) {
+    for (const key of ['duration', 'duration_seconds', 'durationSeconds', 'seconds']) {
+      const value = record[key]
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+      if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) return Number(value.trim())
+    }
+    const nested = videoRecord(record.video) ?? videoRecord(record.data) ?? videoRecord(record.result)
+    if (nested !== undefined) return videoDurationOf(nested, undefined)
+  }
+  return fallback !== undefined && /^\d+(?:\.\d+)?$/.test(fallback.trim()) ? Number(fallback.trim()) : undefined
+}
+
+function videoDimensionsOf(payload: unknown, size: string | undefined): { width?: number; height?: number } {
+  const resolved = size === undefined ? undefined : (/^\d+x\d+$/i.test(size) ? size : OPENAI_VIDEO_SIZES[size])
+  if (resolved !== undefined) {
+    const match = /^(\d+)x(\d+)$/i.exec(resolved)
+    if (match !== null) return { width: Number(match[1]), height: Number(match[2]) }
+  }
+  const record = videoRecord(payload)
+  if (record !== undefined) {
+    const video = videoRecord(record.video)
+    const width = typeof record.width === 'number' ? record.width : typeof video?.width === 'number' ? video.width : undefined
+    const height = typeof record.height === 'number' ? record.height : typeof video?.height === 'number' ? video.height : undefined
+    if (width !== undefined && height !== undefined) return { width, height }
+  }
+  return {}
+}
+
+function detectVideoMime(bytes: Uint8Array): string | undefined {
+  if (bytes.length >= 12) {
+    const ascii = (start: number, end: number): string => String.fromCharCode(...bytes.subarray(start, end))
+    if (ascii(4, 8) === 'ftyp') {
+      const brand = ascii(8, 12).trim().toLowerCase()
+      return brand === 'qt' ? 'video/quicktime' : 'video/mp4'
+    }
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBM') return 'video/webm'
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'AVI ') return 'video/x-msvideo'
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3) return 'video/webm'
+  return undefined
+}
+
+function videoErrorMessage(payload: unknown): string | undefined {
+  const record = videoRecord(payload)
+  if (record === undefined) return undefined
+  for (const key of ['error', 'error_message', 'errorMessage']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+    const nested = videoRecord(value)
+    if (nested !== undefined && typeof nested.message === 'string' && nested.message.trim() !== '') return nested.message.trim()
+  }
+  const failure = record.failure
+  if (typeof failure === 'string' && failure.trim() !== '') return failure.trim()
+  return undefined
+}
+
+/** Generate one video clip against a configured video channel. */
+export async function generateVideo(upstream: UpstreamConfig, request: VideoGenerateRequest, options: { signal?: AbortSignal } = {}): Promise<VideoGenerateResult> {
+  const configured = upstream.apiUrl.trim().replace(/\/+$/, '')
+  const apiKey = upstream.apiKey.trim()
+  if (configured === '') throw new ImageGenError('api_url 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
+  if (apiKey === '') throw new ImageGenError('api_key 未配置：请先在「设置 → 生图配置」中填写', 'config-missing')
+  const model = (request.upstream ?? request.model).trim()
+  if (model === '') throw new ImageGenError('视频模型未配置：请先在「设置 → 生图配置」中为视频渠道添加模型', 'config-missing')
+  const prompt = request.prompt.trim()
+  if (prompt === '') throw new ImageGenError('请输入视频提示词', 'invalid-prompt')
+
+  const withoutQuery = configured.split(/[?#]/, 1)[0] ?? configured
+  const endsGenerations = /\/videos\/generations$/i.test(withoutQuery)
+  const endsVideos = /\/videos$/i.test(withoutQuery)
+  const fullUrl = upstream.apiUrlFull === true
+  const submitUrl = fullUrl || endsVideos || endsGenerations ? configured : `${configured}/videos`
+  const queueRoot = submitUrl.split(/[?#]/, 1)[0]!.replace(/\/videos(?:\/generations)?$/i, '')
+  const grokStyle = endsGenerations
+
+  const rawSize = request.size?.trim() ?? ''
+  const ratio = /^\d+:\d+$/.test(rawSize) ? rawSize : undefined
+  const openaiSize = /^\d+x\d+$/i.test(rawSize) ? rawSize : rawSize === '' || rawSize === 'auto' ? undefined : OPENAI_VIDEO_SIZES[rawSize]
+  const seconds = request.seconds?.trim() ?? ''
+
+  const headers: Record<string, string> = { authorization: `Bearer ${apiKey}` }
+  let submitBody: BodyInit
+  if (grokStyle) {
+    const json: Record<string, unknown> = { model, prompt }
+    if (ratio !== undefined) json.aspect_ratio = ratio
+    if (seconds !== '' && seconds !== 'auto' && /^\d+(?:\.\d+)?$/.test(seconds)) json.duration = Number(seconds)
+    if (request.referenceImage !== undefined && request.referenceImage.trim() !== '') {
+      const parsed = parseDataUrl(request.referenceImage)
+      if (parsed === undefined) throw new ImageGenError('参考图片格式无效', 'edit-image-invalid')
+      if (Buffer.byteLength(parsed.base64, 'base64') > EDIT_REFERENCE_MAX_BYTES) throw new ImageGenError('参考图片超过 10MB 上限', 'edit-image-too-large')
+      json.image = { url: request.referenceImage.trim() }
+    }
+    headers['content-type'] = 'application/json'
+    submitBody = JSON.stringify(json)
+  } else {
+    const fields: Record<string, string> = { model, prompt }
+    if (seconds !== '' && seconds !== 'auto') fields.seconds = seconds
+    if (openaiSize !== undefined) fields.size = openaiSize
+    if (request.referenceImage !== undefined && request.referenceImage.trim() !== '') {
+      const parsed = parseDataUrl(request.referenceImage)
+      if (parsed === undefined) throw new ImageGenError('参考图片格式无效', 'edit-image-invalid')
+      const bytes = Buffer.from(parsed.base64, 'base64')
+      if (bytes.byteLength > EDIT_REFERENCE_MAX_BYTES) throw new ImageGenError('参考图片超过 10MB 上限', 'edit-image-too-large')
+      const form = new FormData()
+      for (const [key, value] of Object.entries(fields)) form.set(key, value)
+      form.set('input_reference', new Blob([bytes], { type: parsed.mime }), `reference.${extensionOf(parsed.mime)}`)
+      submitBody = form
+    } else {
+      headers['content-type'] = 'application/json'
+      submitBody = JSON.stringify(fields)
+    }
+  }
+
+  const submitSignal = requestSignal(options.signal, VIDEO_SUBMIT_TIMEOUT_MS)
+  let submitted: unknown
+  try {
+    const response = await fetch(submitUrl, { method: 'POST', headers, body: submitBody, signal: submitSignal.signal })
+    const text = await response.text().catch(() => '')
+    let parsed: unknown
+    try { parsed = text.trim() === '' ? undefined : JSON.parse(text) as unknown } catch { parsed = undefined }
+    if (!response.ok) throw new ImageGenError(`视频生成请求失败（HTTP ${response.status}）：${parsed === undefined ? excerptOf(text, 200) || '上游未返回错误详情' : upstreamMessage(parsed, response.status)}`, 'video-failed', response.status)
+    if (parsed === undefined) throw new ImageGenError(`视频接口返回了非 JSON 响应（HTTP ${response.status}）：${excerptOf(text, 160)}`, 'video-failed', response.status)
+    submitted = parsed
+  } catch (error) {
+    if (error instanceof ImageGenError) throw error
+    if (options.signal?.aborted === true) throw new ImageGenError('已取消视频生成', 'cancelled')
+    if (isBudgetTimeout(error)) throw new ImageGenError('视频生成请求超时：上游未在 2 分钟内响应', 'video-timeout')
+    throw new ImageGenError(`无法连接视频接口：${error instanceof Error ? error.message : String(error)}`, 'upstream-unreachable')
+  } finally {
+    submitSignal.dispose()
+  }
+
+  const remoteId = videoTaskIdOf(submitted)
+  let videoUrl = videoUrlOf(submitted)
+  let finalPayload: unknown = submitted
+  const succeeded = new Set(['completed', 'complete', 'done', 'succeeded', 'success', 'finished', 'ready'])
+  const failed = new Set(['failed', 'fail', 'error', 'cancelled', 'canceled', 'expired', 'rejected'])
+  const pending = new Set(['queued', 'pending', 'in_progress', 'processing', 'running', 'submitted', 'waiting', 'started', 'generating'])
+
+  if (videoUrl === undefined) {
+    if (queueRoot === submitUrl) {
+      throw new ImageGenError('视频接口没有直接返回视频地址，且无法从当前 API 地址推导任务查询地址；请把渠道协议设为「视频」并在 API 地址填视频 API 根地址（如 https://api.openai.com/v1）', 'video-protocol-unsupported')
+    }
+    if (remoteId === undefined) {
+      const status = videoStatusOf(submitted)
+      const message = videoErrorMessage(submitted)
+      throw new ImageGenError(`视频接口未返回任务 id 或视频地址${status === undefined ? '' : `（状态 ${status}）`}${message === undefined ? '' : `：${message}`}`, 'video-failed')
+    }
+    const statusUrl = `${queueRoot}/videos/${encodeURIComponent(remoteId)}`
+    const deadline = Date.now() + VIDEO_POLL_TIMEOUT_MS
+    let lastStatus: string | undefined
+    for (;;) {
+      if (Boolean(options.signal?.aborted)) throw new ImageGenError('已取消视频生成', 'cancelled')
+      if (Date.now() > deadline) throw new ImageGenError(`等待视频生成超时（${Math.round(VIDEO_POLL_TIMEOUT_MS / 60000)} 分钟），任务 id：${remoteId}`, 'video-timeout')
+      await waitForPoll(VIDEO_POLL_INTERVAL_MS, options.signal)
+      const pollSignal = requestSignal(options.signal, VIDEO_POLL_REQUEST_TIMEOUT_MS)
+      try {
+        const response = await fetch(statusUrl, { headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json' }, signal: pollSignal.signal })
+        const text = await response.text().catch(() => '')
+        let parsed: unknown
+        try { parsed = text.trim() === '' ? undefined : JSON.parse(text) as unknown } catch { parsed = undefined }
+        if (!response.ok) throw new ImageGenError(`查询视频任务失败（HTTP ${response.status}）：${parsed === undefined ? excerptOf(text, 200) || '上游未返回错误详情' : upstreamMessage(parsed, response.status)}`, 'video-failed', response.status)
+        if (parsed === undefined) throw new ImageGenError(`查询视频任务返回了非 JSON 响应（HTTP ${response.status}）`, 'video-failed', response.status)
+        finalPayload = parsed
+        const status = videoStatusOf(parsed)
+        lastStatus = status
+        const message = videoErrorMessage(parsed)
+        if (status !== undefined && failed.has(status)) throw new ImageGenError(`视频生成失败${message === undefined ? `（状态 ${status}）` : `：${message}`}`, 'video-failed')
+        if (message !== undefined && status !== undefined && pending.has(status)) continue
+        if (status === undefined) {
+          videoUrl = videoUrlOf(parsed)
+          if (videoUrl !== undefined) break
+          throw new ImageGenError('视频任务响应缺少 status 字段，无法判断任务进度', 'video-failed')
+        }
+        if (succeeded.has(status)) {
+          videoUrl = videoUrlOf(parsed)
+          break
+        }
+        if (!pending.has(status) && !failed.has(status)) {
+          videoUrl = videoUrlOf(parsed)
+          if (videoUrl !== undefined) break
+          continue
+        }
+      } catch (error) {
+        if (error instanceof ImageGenError) throw error
+        if (options.signal?.aborted === true) throw new ImageGenError('已取消视频生成', 'cancelled')
+        if (isBudgetTimeout(error)) throw new ImageGenError('查询视频任务超时：上游未在 1 分钟内响应', 'video-timeout')
+        throw new ImageGenError(`无法查询视频任务：${error instanceof Error ? error.message : String(error)}`, 'upstream-unreachable')
+      } finally {
+        pollSignal.dispose()
+      }
+    }
+    if (videoUrl === undefined) {
+      if (lastStatus === undefined) throw new ImageGenError('视频任务未返回结果地址', 'video-failed')
+      videoUrl = `${queueRoot}/videos/${encodeURIComponent(remoteId)}/content`
+    }
+  }
+
+  let targetUrl = videoUrl
+  if (targetUrl.startsWith('/')) targetUrl = `${new URL(queueRoot).origin}${targetUrl}`
+  let sameOrigin = false
+  try { sameOrigin = new URL(targetUrl).origin === new URL(queueRoot).origin } catch { sameOrigin = false }
+  const downloadSignal = requestSignal(options.signal, VIDEO_DOWNLOAD_TIMEOUT_MS)
+  let bytes: Uint8Array
+  let headerMime = ''
+  try {
+    const response = await fetch(targetUrl, { headers: sameOrigin ? { authorization: `Bearer ${apiKey}` } : {}, signal: downloadSignal.signal })
+    headerMime = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+    if (!response.ok) throw new ImageGenError(`下载视频失败（HTTP ${response.status}）`, 'video-failed', response.status)
+    const buffer = new Uint8Array(await response.arrayBuffer())
+    if (buffer.byteLength === 0) throw new ImageGenError('下载到的视频文件为空', 'video-failed')
+    if (buffer.byteLength > VIDEO_MAX_BYTES) throw new ImageGenError(`视频文件超过 ${Math.round(VIDEO_MAX_BYTES / 1024 / 1024)}MB 上限`, 'video-too-large')
+    if (headerMime !== '' && !headerMime.startsWith('video/') && !headerMime.startsWith('application/octet-stream') && !headerMime.startsWith('binary/')) {
+      const preview = excerptOf(new TextDecoder().decode(buffer.subarray(0, 512)), 160)
+      throw new ImageGenError(`视频地址返回的不是视频文件（Content-Type: ${headerMime}）${preview === '' ? '' : `：${preview}`}`, 'video-failed')
+    }
+    bytes = buffer
+  } catch (error) {
+    if (error instanceof ImageGenError) throw error
+    if (options.signal?.aborted === true) throw new ImageGenError('已取消视频生成', 'cancelled')
+    if (isBudgetTimeout(error)) throw new ImageGenError('下载视频超时：上游未在 3 分钟内完成传输', 'video-timeout')
+    throw new ImageGenError(`无法下载视频：${error instanceof Error ? error.message : String(error)}`, 'upstream-unreachable')
+  } finally {
+    downloadSignal.dispose()
+  }
+
+  const mime = headerMime.startsWith('video/') ? headerMime : (detectVideoMime(bytes) ?? 'video/mp4')
+  const dimensions = videoDimensionsOf(finalPayload, rawSize)
+  const durationSeconds = videoDurationOf(finalPayload, seconds)
+  const video: GeneratedVideo = {
+    b64: Buffer.from(bytes).toString('base64'),
+    mime,
+    ...dimensions,
+    ...durationSeconds === undefined ? {} : { durationSeconds },
+    ...typeof (videoRecord(finalPayload)?.revised_prompt ?? videoRecord(finalPayload)?.revisedPrompt) === 'string'
+      ? { revisedPrompt: String(videoRecord(finalPayload)?.revised_prompt ?? videoRecord(finalPayload)?.revisedPrompt) }
+      : {},
+  }
+  return {
+    video,
+    model: request.model,
+    ...request.channelId === undefined ? {} : { channelId: request.channelId },
+    ...request.channel === undefined ? {} : { channel: request.channel },
+    ...request.upstream === undefined ? {} : { upstream: request.upstream },
+    ...remoteId === undefined ? {} : { remoteId },
   }
 }

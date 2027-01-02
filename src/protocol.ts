@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.84.0'
+export const PLUGIN_VERSION = '1.85.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -239,7 +239,7 @@ export const SUBSCRIPTION_PROVIDERS = ['chatgpt-sub', 'grok-sub', 'google-sub', 
 export type SubscriptionProvider = typeof SUBSCRIPTION_PROVIDERS[number]
 
 /** Transport protocol a channel uses to reach its gateway. */
-export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini'
+export type ChannelProtocol = 'images' | 'chat-completions' | 'gemini' | 'videos'
 
 /** Stored preference: auto keeps old channels on images unless the URL is explicit. */
 export type ChannelProtocolPreference = 'auto' | ChannelProtocol
@@ -276,9 +276,21 @@ export function isGeminiGenerateContentUrl(value: string): boolean {
   }
 }
 
+/** Whether an endpoint URL explicitly names an OpenAI-compatible videos route. */
+export function isVideosApiUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed === '') return false
+  const test = (pathname: string): boolean => /\/videos(?:\/generations)?\/?$/i.test(pathname.replace(/\/+$/, ''))
+  try {
+    return test(new URL(trimmed).pathname)
+  } catch {
+    return test(trimmed.split(/[?#]/, 1)[0] ?? '')
+  }
+}
+
 /** Whether a stored value is one of the accepted protocol preferences. */
 export function isChannelProtocolPreference(value: unknown): value is ChannelProtocolPreference {
-  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini'
+  return value === 'auto' || value === 'images' || value === 'chat-completions' || value === 'gemini' || value === 'videos'
 }
 
 /** Both ModelScope inference sites use the same asynchronous Images API. */
@@ -293,9 +305,10 @@ export function isModelScopeInference(baseUrl: string): boolean {
 
 /** Resolve a channel preference without changing legacy behavior by default. */
 export function resolveChannelProtocol(apiUrl: string, preference: ChannelProtocolPreference | undefined = 'auto'): ChannelProtocol {
-  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini') return preference
+  if (preference === 'images' || preference === 'chat-completions' || preference === 'gemini' || preference === 'videos') return preference
   if (isChatCompletionsUrl(apiUrl)) return 'chat-completions'
   if (isGeminiGenerateContentUrl(apiUrl)) return 'gemini'
+  if (isVideosApiUrl(apiUrl)) return 'videos'
   return 'images'
 }
 
@@ -325,6 +338,14 @@ export function isSubscriptionProvider(value: unknown): value is SubscriptionPro
 
 /** The image-generation proxy route. */
 export const GENERATE_API = '/api/dsh-imagegen/generate'
+
+/** Video-generation studio routes: submit/poll/download upstream on the host. */
+export const VIDEO_API = {
+  generate: '/api/dsh-imagegen/video/generate',
+  list: '/api/dsh-imagegen/video/list',
+  file: '/api/dsh-imagegen/video/file',
+  remove: '/api/dsh-imagegen/video/remove',
+} as const
 
 /** Host-mediated OpenAI-compatible prompt enhancement endpoints. */
 export const PROMPT_ENHANCE_API = {
@@ -1823,6 +1844,78 @@ export interface GeneratedImage {
   cached?: boolean
   /** History entry whose image bytes were reused for this result. */
   cachedFrom?: string
+}
+
+/** Client -> host video generation request (one clip per call). */
+export interface VideoGenerateRequest {
+  model: string
+  prompt: string
+  /** Upstream video model id resolved from the channel catalog (host-filled). */
+  upstream?: string
+  channelId?: string
+  channel?: string
+  /** Aspect ratio ('16:9') or explicit resolution ('1280x720'); optional. */
+  size?: string
+  /** Duration in seconds; model-supported values vary (e.g. 4/8/12). */
+  seconds?: string
+  /** Optional single reference image as a data URL (image-to-video). */
+  referenceImage?: string
+}
+
+/** One generated video, normalized host-side to base64. */
+export interface GeneratedVideo {
+  b64: string
+  mime: string
+  width?: number
+  height?: number
+  durationSeconds?: number
+  revisedPrompt?: string
+}
+
+/** Successful video generation outcome. */
+export interface VideoGenerateResult {
+  video: GeneratedVideo
+  model: string
+  channelId?: string
+  channel?: string
+  upstream?: string
+  /** Server-side task id when the gateway exposed one. */
+  remoteId?: string
+}
+
+/** One saved video entry served by the video studio routes. */
+export interface VideoEntry {
+  id: string
+  createdAt: number
+  prompt: string
+  model: string
+  size?: string
+  seconds?: string
+  channelId?: string
+  channel?: string
+  mime: string
+  /** Same-origin URL to the stored video file. */
+  url: string
+  durationMs?: number
+  width?: number
+  height?: number
+  durationSeconds?: number
+}
+
+/** What the client submits to persist a generated video. */
+export interface VideoEntryInput {
+  prompt: string
+  model: string
+  size?: string
+  seconds?: string
+  channelId?: string
+  channel?: string
+  mime: string
+  b64: string
+  durationMs?: number
+  width?: number
+  height?: number
+  durationSeconds?: number
 }
 
 /** Successful generate outcome. */

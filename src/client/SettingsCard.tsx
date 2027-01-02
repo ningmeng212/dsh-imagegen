@@ -2020,6 +2020,7 @@ function ChannelEditor(props: {
               <option value="images">{t('channels.protocolImages')}</option>
               <option value="chat-completions">{t('channels.protocolChat')}</option>
               <option value="gemini">{t('channels.protocolGemini')}</option>
+              <option value="videos">{t('channels.protocolVideos')}</option>
             </Select>
           </div>
         </div>

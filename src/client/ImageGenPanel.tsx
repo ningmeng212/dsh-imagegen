@@ -87,6 +87,7 @@ import { GalleryCompareDialog } from './GalleryCompareDialog.tsx'
 import { galleryComparePair, resolveCompareEntries } from './gallery-compare.ts'
 import { CanvasWorkspace } from './CanvasWorkspace.tsx'
 import { ReversePromptWorkspace } from './ReversePromptWorkspace.tsx'
+import { VideoWorkspace } from './VideoWorkspace.tsx'
 import { PromptEditorDialog } from './PromptEditorDialog.tsx'
 import { ModelPicker, resolveModelChoice, type ModelPickerValue } from './ModelPicker.tsx'
 import { CompareDrawer } from './CompareDrawer.tsx'
@@ -762,7 +763,7 @@ type PanelTab = GenerateMode | 'gallery'
 
 /** Top-level workspaces inside the panel. 'normal' is the classic studio;
  *  more task-oriented modes (prototype, …) can join alongside 'ecommerce'. */
-type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'reverse'
+type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'reverse' | 'video'
 
 type GalleryFilter = string
 type ComparisonSession = { taskIds: string[]; prompt: string; comparisonId: string }
@@ -4174,6 +4175,7 @@ export function ImageGenPanel(props: {
     { id: 'tab-edit', group: tt('commandPalette.group.navigate'), label: tt('mode.edit'), keywords: 'edit image img2img', run: () => { openTab('edit') } },
     { id: 'tab-gallery', group: tt('commandPalette.group.navigate'), label: tt('gallery.title'), keywords: 'gallery assets', run: () => { openTab('gallery') } },
     { id: 'workspace-canvas', group: tt('commandPalette.group.navigate'), label: tt('workspace.canvas'), keywords: 'canvas infinite', run: () => { setWorkspace('canvas') } },
+    { id: 'workspace-video', group: tt('commandPalette.group.navigate'), label: tt('workspace.video'), keywords: 'video sora veo kling runway', run: () => { setWorkspace('video') } },
     { id: 'workspace-ecommerce', group: tt('commandPalette.group.navigate'), label: tt('ecommerce.title'), keywords: 'ecommerce product set', run: () => { setWorkspace('ecommerce') } },
     { id: 'open-templates', group: tt('commandPalette.group.open'), label: tt('templates.title'), keywords: 'template prompt library', run: () => { setLibraryOpen(true) } },
     { id: 'open-recipes', group: tt('commandPalette.group.open'), label: tt('recipes.open'), keywords: 'recipe preset', run: () => { setRecipeOpen(true) } },
@@ -4912,13 +4914,14 @@ export function ImageGenPanel(props: {
         </span>
         <GooeyNav
           ariaLabel={tt('workspace.label')}
-          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : 4}
+          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : workspace === 'reverse' ? 4 : 5}
           onSelect={index => {
             if (index === 0) openTab('text')
             else if (index === 1) openTab('gallery')
             else if (index === 2) setWorkspace('canvas')
             else if (index === 3) setWorkspace('ecommerce')
-            else setWorkspace('reverse')
+            else if (index === 4) setWorkspace('reverse')
+            else setWorkspace('video')
           }}
           items={[
             { key: 'normal', label: tt('workspace.normal') },
@@ -4927,6 +4930,7 @@ export function ImageGenPanel(props: {
 
             { key: 'ecommerce', label: <>{tt('workspace.ecommerce')}<span className={css.previewBadge}>{tt('ecommerce.badge')}</span></> },
             { key: 'reverse', label: tt('prompt.reverse.action') },
+            { key: 'video', label: tt('workspace.video') },
           ]}
         />
         <span className={css.panelHeaderActions}>
@@ -5637,6 +5641,17 @@ export function ImageGenPanel(props: {
                 if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => { promptInput.current?.focus() })
               }} />
           </div>
+
+          {workspace === 'video' ? (
+            <div className={css.videoWorkspaceHost}>
+              <VideoWorkspace
+                api={api}
+                channels={config?.channels ?? []}
+                active={workspace === 'video'}
+                onOpenSettings={() => { openSettingsGuide('generation') }}
+              />
+            </div>
+          ) : null}
 
           {workspace === 'canvas' ? (
             <CanvasWorkspace

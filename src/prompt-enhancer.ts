@@ -382,6 +382,13 @@ export async function listImageModels(config: ModelListConfig): Promise<string[]
     .sort((a, b) => a.localeCompare(b))
 }
 
+/** List models exposed by a video channel, preferring video-looking ids. */
+export async function listVideoModels(config: ModelListConfig): Promise<string[]> {
+  const all = await listOpenAIModels(config)
+  const videoLike = all.filter(id => /video|sora|veo|kling|runway|hailuo|pika|seedance|luma|vidu|cogvideo|i2v|t2v|wanx?|wan[-_.]?\d/i.test(id))
+  return videoLike.length > 0 ? videoLike : all
+}
+
 /** List chat models exposed by an OpenAI-compatible endpoint. */
 export async function listPromptModels(config: PromptModelConfig): Promise<string[]> {
   return listOpenAIModels(config)

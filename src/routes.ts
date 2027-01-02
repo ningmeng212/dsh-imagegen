@@ -19,9 +19,9 @@ import { imageDimensions } from './image-dimensions.ts'
 import { ImageShareError, MAX_SHARE_IMAGE_BYTES, SHARE_PROBE_IMAGE, uploadSharedImage } from './image-share.ts'
 import { IMAGE_BED_API, SHARE_API } from './protocol.ts'
 import { isLoopbackRequest, remoteSettingsMutationAllowed, requestAccessRejection, type RemoteAccess, type RemoteAccessConnection } from './remote-access.ts'
-import { validateEditReferences, type UpstreamConfig } from './engine.ts'
+import { generateVideo, ImageGenError, validateEditReferences, type UpstreamConfig } from './engine.ts'
 import { channelModelSupportsEdit, upstreamEditReferenceLimit } from './edit-reference-policy.ts'
-import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, polishPrompt, type PromptEndpoint, type PromptEndpointOverride } from './prompt-enhancer.ts'
+import { PromptConfigError, enhancePrompt, listImageModels, listPromptModels, listVideoModels, polishPrompt, type PromptEndpoint, type PromptEndpointOverride } from './prompt-enhancer.ts'
 import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { normalizeImageModels } from './image-models.ts'
 import { normalizeNativeQualityTier } from './model-catalog.ts'
@@ -31,6 +31,7 @@ import { appendHistory, assignHistoryCategory, clearHistory, createHistoryCatego
 import { sanitizeRefName } from './ref-name.ts'
 import type { CanvasPresence } from './canvas-presence.ts'
 import { imageDataRoot } from './image-storage-path.ts'
+import { appendVideo, listVideos, readVideo, removeVideo } from './video-store.ts'
 import { appendGallery, clearGallery, emptyGalleryTrash, GalleryFolderError, listGallery, listGalleryContents, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryThumb, removeGallery, restoreGallery, saveGalleryThumb, updateGalleryFolders, updateGalleryOcr, updateGalleryTags, updateGalleryVisibility } from './gallery-store.ts'
 import type { GalleryContents, GalleryFolderAction, GalleryPlacement, TrashedEntry } from './protocol.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
@@ -75,7 +76,7 @@ import { API_GATEWAY_API, AUDIT_API } from './protocol.ts'
 import { PLUGIN_VERSION } from './protocol.ts'
 import { handleMcpRequest } from './mcp-server.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, INSPECT_API, LEGACY_IMPORT_API, PRIVACY_DETECT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, INSPECT_API, LEGACY_IMPORT_API, VIDEO_API, PRIVACY_DETECT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, resolveChannelProtocol, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoGenerateRequest } from './protocol.ts'
 import { isImageInspectMode, type ImageInspectMode, type ImageInspectResult } from './image-inspector.ts'
 import type { PrivacyDetectResult } from './privacy-detect.ts'
 
@@ -1233,7 +1234,10 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           ...protocol === undefined ? {} : { protocol },
         }
         try {
-          writeJson(res, 200, { ok: true, models: await listImageModels(upstream) })
+          const models = resolveChannelProtocol(upstream.apiUrl, protocol) === 'videos'
+            ? await listVideoModels(upstream)
+            : await listImageModels(upstream)
+          writeJson(res, 200, { ok: true, models })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'image-models-failed', message: messageOf(error) })
         }
@@ -2263,6 +2267,169 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'privacy-failed', message: messageOf(error) })
         }
+      },
+    },
+    // --------------------------------------------- video generation studio
+    {
+      kind: 'exact',
+      path: VIDEO_API.generate,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req, MAX_GENERATE_BODY_BYTES)
+        if (body === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: '请求体过大或无法解析' })
+          return
+        }
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+        if (prompt === '') {
+          writeJson(res, 200, { ok: false, code: 'invalid-prompt', message: '请输入视频提示词' })
+          return
+        }
+        if (prompt.length > 4000) {
+          writeJson(res, 200, { ok: false, code: 'invalid-prompt', message: '视频提示词不能超过 4000 字符' })
+          return
+        }
+        const view = channelViewOf()
+        const videoChannels = view.channels.filter(channel => resolveChannelProtocol(channel.apiUrl, channel.protocol) === 'videos')
+        if (videoChannels.length === 0) {
+          writeJson(res, 200, { ok: false, code: 'no-video-channel', message: '尚未配置视频渠道：请在「设置 → 生图配置」添加渠道，并把协议选为「视频」' })
+          return
+        }
+        const requestedChannelId = typeof body.channelId === 'string' ? body.channelId.trim() : ''
+        const channel = requestedChannelId !== ''
+          ? videoChannels.find(item => item.id === requestedChannelId)
+          : (videoChannels.find(item => item.id === view.defaultChannelId) ?? videoChannels[0])
+        if (channel === undefined) {
+          writeJson(res, 200, { ok: false, code: 'no-video-channel', message: '所选渠道不是视频渠道或不存在，请在设置中核实' })
+          return
+        }
+        const requestedModel = typeof body.model === 'string' ? body.model.trim() : ''
+        const mapping = requestedModel === '' ? channel.models[0] : channel.models.find(model => model.alias === requestedModel)
+        if (mapping === undefined) {
+          const available = channel.models.map(model => model.alias).join('、')
+          writeJson(res, 200, { ok: false, code: 'no-video-model', message: `渠道「${channel.name}」尚未配置视频模型${available === '' ? '' : `（可用：${available}）`}` })
+          return
+        }
+        const size = typeof body.size === 'string' && body.size.trim() !== '' ? body.size.trim() : undefined
+        const seconds = typeof body.seconds === 'string' && body.seconds.trim() !== ''
+          ? body.seconds.trim()
+          : typeof body.seconds === 'number' && Number.isFinite(body.seconds) ? String(body.seconds) : undefined
+        const referenceImage = typeof body.referenceImage === 'string' && body.referenceImage.trim() !== '' ? body.referenceImage.trim() : undefined
+        const request: VideoGenerateRequest = {
+          model: mapping.alias,
+          upstream: mapping.id,
+          prompt,
+          channelId: channel.id,
+          channel: channel.name,
+          ...size === undefined ? {} : { size },
+          ...seconds === undefined ? {} : { seconds },
+          ...referenceImage === undefined ? {} : { referenceImage },
+        }
+        const upstream: UpstreamConfig = {
+          apiUrl: channel.apiUrl,
+          apiKey: channel.apiKey,
+          apiUrlFull: channel.apiUrlFull === true,
+          protocol: 'videos',
+          channelName: channel.name,
+          ...channel.extraBody === undefined ? {} : { extraBody: channel.extraBody },
+        }
+        const controller = new AbortController()
+        const onClose = (): void => { if (!res.writableEnded) controller.abort() }
+        res.on('close', onClose)
+        const startedAt = Date.now()
+        try {
+          const generated = await generateVideo(upstream, request, { signal: controller.signal })
+          const saved = await appendVideo({
+            prompt,
+            model: mapping.alias,
+            mime: generated.video.mime,
+            b64: generated.video.b64,
+            channelId: channel.id,
+            channel: channel.name,
+            durationMs: Date.now() - startedAt,
+            ...size === undefined ? {} : { size },
+            ...seconds === undefined ? {} : { seconds },
+            ...generated.video.width === undefined ? {} : { width: generated.video.width },
+            ...generated.video.height === undefined ? {} : { height: generated.video.height },
+            ...generated.video.durationSeconds === undefined ? {} : { durationSeconds: generated.video.durationSeconds },
+          })
+          await audit(req, 'video.generate', `model=${mapping.alias}`)
+          writeJson(res, 200, { ok: true, entry: saved.entry, videos: saved.videos })
+        } catch (error) {
+          const code = error instanceof ImageGenError ? error.code : 'video-failed'
+          writeJson(res, 200, { ok: false, code, message: messageOf(error) })
+        } finally {
+          res.off('close', onClose)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: VIDEO_API.list,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        try {
+          writeJson(res, 200, { ok: true, videos: await listVideos() })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'video-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: VIDEO_API.remove,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const id = typeof body?.id === 'string' ? body.id.trim() : ''
+        if (id === '') {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: '缺少视频 id' })
+          return
+        }
+        try {
+          const videos = await removeVideo(id)
+          await audit(req, 'video.remove', `id=${id}`)
+          writeJson(res, 200, { ok: true, videos })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'video-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'prefix',
+      path: VIDEO_API.file,
+      handler: async (req, res) => {
+        if (!authorize(req, res)) return
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { error: `method not allowed: ${req.method}` })
+          return
+        }
+        const file = imageFileFrom(req.url, VIDEO_API.file)
+        const found = file === undefined ? undefined : await readVideo(file)
+        if (found === undefined) {
+          writeJson(res, 404, { error: 'not found' })
+          return
+        }
+        const headers: Record<string, string | number> = {
+          'content-type': found.mime,
+          'cache-control': 'private, max-age=3600',
+          'x-content-type-options': 'nosniff',
+          'content-disposition': `inline; filename="${path.basename(file ?? 'video.mp4')}"`,
+          'accept-ranges': 'bytes',
+        }
+        const range = parseByteRange(req.headers.range, found.data.length)
+        if (range !== undefined) {
+          const slice = found.data.subarray(range.start, range.end + 1)
+          res.writeHead(206, {
+            ...headers,
+            'content-range': `bytes ${range.start}-${range.end}/${found.data.length}`,
+            'content-length': slice.length,
+          })
+          res.end(slice)
+          return
+        }
+        res.writeHead(200, { ...headers, 'content-length': found.data.length })
+        res.end(found.data)
       },
     },
     // --------------------------------------------- channel health
