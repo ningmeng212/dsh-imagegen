@@ -2425,15 +2425,40 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (!guard(req, res, 'POST')) return
         const body = await readJsonBody(req)
         if (deps.presence !== undefined) {
-          if (body?.clear === true) deps.presence.clear()
+          const clientId = typeof body?.clientId === 'string' && body.clientId !== '' ? body.clientId : undefined
+          if (body?.clear === true) deps.presence.clear(clientId)
           else if (body?.document !== undefined && typeof body.document === 'object' && Array.isArray(body.selectedIds)) {
             deps.presence.update({
               document: body.document as CanvasDocument,
               selectedIds: body.selectedIds.filter((id): id is string => typeof id === 'string'),
+              ...(clientId !== undefined ? { clientId } : {}),
+              ...(typeof body?.name === 'string' ? { name: body.name } : {}),
+              ...(typeof body?.color === 'string' ? { color: body.color } : {}),
+            })
+          } else if (clientId !== undefined && typeof body?.documentId === 'string' && Array.isArray(body.selectedIds)) {
+            deps.presence.heartbeat({
+              clientId,
+              documentId: body.documentId,
+              selectedIds: body.selectedIds.filter((id): id is string => typeof id === 'string'),
+              ...(typeof body?.name === 'string' ? { name: body.name } : {}),
+              ...(typeof body?.color === 'string' ? { color: body.color } : {}),
+              ...(body?.viewport !== undefined && typeof body.viewport === 'object' ? { viewport: body.viewport as CanvasDocument['viewport'] } : {}),
             })
           }
         }
         writeJson(res, 200, { ok: true })
+      },
+    },
+    // -------------------------------------------------- canvas collaborators
+    {
+      kind: 'exact',
+      path: CANVAS_API.presenceList,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const documentId = typeof body?.documentId === 'string' ? body.documentId : undefined
+        const peers = deps.presence?.list(documentId) ?? []
+        writeJson(res, 200, { ok: true, peers })
       },
     },
     // ------------------------------------------------------ canvas list

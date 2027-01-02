@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.82.0'
+export const PLUGIN_VERSION = '1.83.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -679,6 +679,8 @@ export const CANVAS_API = {
   filePreview: '/api/dsh-imagegen/canvas/file/preview',
   /** Browser-reported active canvas + selection for Agent tools. */
   presence: '/api/dsh-imagegen/canvas/presence',
+  /** Active collaborators for one canvas (collaborative editing layer). */
+  presenceList: '/api/dsh-imagegen/canvas/presence/list',
 } as const
 
 /** Same-origin route family for canvas skills (catalog + run control). */
@@ -1624,6 +1626,33 @@ export interface CanvasDocument {
 export interface CanvasPresencePayload {
   document: CanvasDocument
   selectedIds: string[]
+  /** Stable per-browser identity for the canvas collaboration layer. */
+  clientId?: string
+  /** Display name shown to other collaborators; absent means an anonymous guest. */
+  name?: string
+  /** Hex/CSS color used when highlighting this collaborator's selection. */
+  color?: string
+}
+
+/** Lightweight presence heartbeat sent while a canvas is open. */
+export interface CanvasPeerPresencePayload {
+  clientId: string
+  documentId: string
+  selectedIds: string[]
+  name?: string
+  color?: string
+  viewport?: CanvasViewport
+}
+
+/** One active collaborator seen on a canvas, as reported to other browsers. */
+export interface CanvasPresencePeer {
+  clientId: string
+  name: string
+  color: string
+  documentId: string
+  selectedIds: string[]
+  viewport?: CanvasViewport
+  updatedAt: number
 }
 
 export interface CanvasSummary {
