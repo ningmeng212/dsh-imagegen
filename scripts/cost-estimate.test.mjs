@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   costCurrencies, currencySymbol, estimateCost, formatMoney, loadCostCurrency, loadModelPrices,
-  localMonthKey, parsePriceInput, saveCostCurrency, saveModelPrices, usageMonthKeys, usageSummary,
+  localMonthKey, parsePriceInput, saveCostCurrency, saveModelPrices, usageCsv, usageMonthKeys, usageSummary,
 } from '../src/client/cost-estimate.ts'
 
 const usage = {
@@ -45,6 +45,23 @@ test('cost estimates multiply images by local unit prices and report unpriced mo
   assert.equal(estimate.total, 1.25)
   assert.deepEqual(estimate.costs, { a: 1.25, b: null, c: 0 })
   assert.deepEqual(estimate.unpriced, ['b'])
+})
+
+test('usage CSV quotes model names and leaves unpriced costs blank', () => {
+  const rows = [
+    { model: 'a', runs: 2, images: 5 },
+    { model: 'comma,"name"', runs: 1, images: 2 },
+    { model: 'c', runs: 1, images: 0 },
+  ]
+  const csv = usageCsv(rows, { a: 0.25, c: 1 }, '2026-02', 'CNY')
+  assert.equal(csv, [
+    'period,model,runs,images,unit_price,estimated_cost,currency',
+    '2026-02,a,2,5,0.25,1.25,CNY',
+    '2026-02,"comma,""name""",1,2,,,CNY',
+    '2026-02,c,1,0,1,0.00,CNY',
+    '',
+  ].join('\r\n'))
+  assert.equal(usageCsv([], {}, 'all', 'USD'), 'period,model,runs,images,unit_price,estimated_cost,currency\r\n')
 })
 
 test('price inputs and stored settings are validated', () => {

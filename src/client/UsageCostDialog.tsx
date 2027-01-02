@@ -14,12 +14,14 @@ import {
   parsePriceInput,
   saveCostCurrency,
   saveModelPrices,
+  usageCsv,
   usageMonthKeys,
   usageSummary,
   type CostCurrency,
   type ModelPrices,
 } from './cost-estimate.ts'
 import { tt } from './helpers.ts'
+import { downloadBlob } from './result-board.ts'
 import css from './usage-cost.module.css'
 
 /** Cost/usage dialog: host-recorded runs and images priced with local unit prices. */
@@ -129,6 +131,13 @@ export function UsageCostDialog({ api, onClose }: { api: ImageGenApi; onClose: (
                 </label>
                 <button type="button" className={css.refresh} onClick={() => { setReload(value => value + 1) }}>
                   <RefreshCw size={15} aria-hidden="true" /> {tt('usage.refresh')}
+                </button>
+                <button type="button" className={css.refresh} data-usage-export="" disabled={summary.rows.length === 0}
+                  onClick={() => {
+                    const csv = usageCsv(summary.rows, prices, selected, currency)
+                    downloadBlob(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }), `dsh-imagegen-usage-${selected}.csv`)
+                  }}>
+                  {tt('usage.exportCsv')}
                 </button>
               </div>
 
