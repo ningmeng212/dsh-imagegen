@@ -123,6 +123,8 @@ import { ImageMetadataDialog } from './ImageMetadataDialog.tsx'
 import { ImageExportDialog } from './ImageExportDialog.tsx'
 import { QueueDialog } from './QueueDialog.tsx'
 import { PromptMatrixDialog } from './PromptMatrixDialog.tsx'
+import { BatchImportDialog } from './BatchImportDialog.tsx'
+import { MAX_BATCH_EXPANDED_OUTPUTS, batchOutputCount, type BatchRow } from './batch-import.ts'
 import { RecipeDialog } from './RecipeDialog.tsx'
 import { MAX_PROMPT_MATRIX_OUTPUTS } from './prompt-matrix.ts'
 import { summarizeDiagnostics, type DiagnosticsSelfCheck } from './diagnostics-summary.ts'
@@ -1508,6 +1510,8 @@ export function ImageGenPanel(props: {
   const autoPausedQueueRef = useRef(false)
   const [matrixOpen, setMatrixOpen] = useState(false)
   const [matrixBusy, setMatrixBusy] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchBusy, setBatchBusy] = useState(false)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [comparison, setComparison] = useState<ComparisonSession | null>(null)
@@ -2622,6 +2626,105 @@ export function ImageGenPanel(props: {
       setError(errorMessage(caught))
     } finally {
       setMatrixBusy(false)
+    }
+  }
+
+  /** Submit one task per imported CSV/TSV row (plus optional compare models). */
+  const submitBatchRows = async (rows: BatchRow[]): Promise<void> => {
+    if (batchBusy || submitting || rows.length === 0) return
+    const selectedChoice = resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)
+    if (!enabled) { openSettingsGuide('disabled'); return }
+    if (!(smartRoute ? smartReady : channelReady(selectedChoice.channelId))) { openSettingsGuide('generation'); return }
+    if (tab === 'edit' && editReferences.images.length === 0) { setError(tt('edit.required')); return }
+    const targetCategory = selectedHistoryCategory !== null && selectedHistoryCategory !== HISTORY_UNCATEGORIZED && historyKnownCategoryIds.has(selectedHistoryCategory)
+      ? selectedHistoryCategory : undefined
+    const refName = sanitizeRefName(editReferences.images.map(image => image.name).join('、'))
+    const baseRequest: Omit<GenerateRequest, 'model' | 'channelId' | 'prompt'> = {
+      mode: tab === 'edit' ? 'edit' : 'text',
+      ...targetCategory === undefined ? {} : { categoryId: targetCategory },
+      size: activeSizes.some(option => option === size) ? size : 'auto',
+      quality: activeQuality,
+      ...(qualityTierEnabled && activeQualityTiers.length > 0 ? { qualityTier: activeQualityTier } : {}),
+      n: count,
+      detail,
+      ...(tab === 'edit' && editMask !== undefined ? { mask: editMask } : {}),
+      ...(tab === 'edit' && editReferences.images.length > 0 ? {
+        image: editReferences.images[0]!.dataUrl,
+        parentId: editReferences.images[0]!.parentId,
+        parentImageIndex: editReferences.images[0]!.parentImageIndex,
+        ...(editReferences.images.length > 1 ? { images: editReferences.images.slice(1).map(image => image.dataUrl) } : {}),
+        ...refName === undefined ? {} : { refName },
+      } : {}),
+    }
+    setError(null)
+    setBatchBusy(true)
+    try {
+      const compareChoices = smartRoute ? [] : (compareEnabled ? orderedStudioChoices(modeGroups, compareModels, compareKey) : [selectedChoice])
+        .filter(choice => modeGroups.some(group => group.id === choice.channelId && group.models.includes(choice.model)))
+      if (!smartRoute && compareChoices.length === 0) { setError(tt('compare.selectRequired')); return }
+      if (!smartRoute && !compareChoices.every(choice => channelReady(choice.channelId))) { openSettingsGuide('generation'); return }
+      const referenceLimit = smartRoute
+        ? Math.max(...smartTargetChoices.map(referenceLimitForChoice))
+        : Math.min(...compareChoices.map(referenceLimitForChoice))
+      if (tab === 'edit' && editReferences.images.length > referenceLimit) {
+        setError(tt('edit.modelLimit', { count: referenceLimit }))
+        return
+      }
+      for (const row of rows) {
+        if (!smartRoute && row.model !== '' && !modeGroups.some(group => group.models.includes(row.model))) {
+          setError(tt('batch.unknownModel', { model: row.model, line: row.line }))
+          return
+        }
+      }
+      const outputCount = batchOutputCount(rows, smartRoute ? 1 : compareChoices.length)
+      if (outputCount > MAX_BATCH_EXPANDED_OUTPUTS) {
+        setError(tt('batch.tooMany', { count: outputCount, limit: MAX_BATCH_EXPANDED_OUTPUTS }))
+        return
+      }
+      const submittedAll: GenerationTask[] = []
+      for (const row of rows) {
+        const perRowBase = {
+          ...baseRequest,
+          size: row.size,
+          ...(row.quality === '' ? {} : { quality: row.quality }),
+          n: row.n,
+        }
+        if (smartRoute) {
+          const task = await api.taskSubmit({ ...perRowBase, prompt: row.prompt, model: 'auto', autoRoute: true })
+          submittedTaskIdsRef.current.add(task.id)
+          submittedAll.push(task)
+          continue
+        }
+        const rowChoices = row.model === ''
+          ? compareChoices
+          : (compareEnabled
+            ? compareChoices.filter(choice => choice.model === row.model)
+            : modeGroups.flatMap(group => group.models.filter(model => model === row.model).map(model => ({ channelId: group.id, model }))))
+        if (rowChoices.length === 0) {
+          setError(tt('batch.unknownModel', { model: row.model, line: row.line }))
+          return
+        }
+        const comparisonId = newComparisonId()
+        const comparisonFields = { comparisonId, comparisonModels: rowChoices.map(choice => choice.model) }
+        const submitted = await Promise.all(rowChoices.map(choice => api.taskSubmit({
+          ...perRowBase,
+          prompt: row.prompt,
+          model: choice.model,
+          ...choice.channelId === '' ? {} : { channelId: choice.channelId },
+          ...comparisonFields,
+        })))
+        for (const task of submitted) submittedTaskIdsRef.current.add(task.id)
+        submittedAll.push(...submitted)
+      }
+      if (targetCategory !== undefined) setCategoryExpansion(previous => new Map(previous).set(targetCategory, true))
+      setTasks(previous => [...submittedAll, ...previous.filter(item => !submittedAll.some(task => task.id === item.id))])
+      goToHistoryPage(1)
+      setComparison(null)
+      setBatchOpen(false)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBatchBusy(false)
     }
   }
 
@@ -4030,6 +4133,7 @@ export function ImageGenPanel(props: {
     { id: 'open-trash', group: tt('commandPalette.group.open'), label: tt('trash.open'), keywords: 'trash deleted restore', run: () => { setTrashOpen(true) } },
     { id: 'open-queue', group: tt('commandPalette.group.open'), label: tt('tasks.queueOpen'), keywords: 'queue tasks', run: () => { setQueueDialogOpen(true) } },
     { id: 'open-matrix', group: tt('commandPalette.group.open'), label: tt('matrix.open'), keywords: 'matrix variables batch', run: () => { setMatrixOpen(true) } },
+    { id: 'open-batch-import', group: tt('commandPalette.group.open'), label: tt('batch.open'), keywords: 'batch csv tsv excel import table rows', run: () => { setBatchOpen(true) } },
     { id: 'open-diagnostics', group: tt('commandPalette.group.open'), label: tt('diagnostics.open'), keywords: 'diagnostics logs', run: () => { setDiagnosticsOpen(true) } },
     { id: 'open-compliance', group: tt('commandPalette.group.open'), label: tt('compliance.button'), keywords: 'compliance legal trademark copyright advertising', run: () => { setComplianceOpen(true) } },
     { id: 'open-brand-kit', group: tt('commandPalette.group.open'), label: tt('brandKit.title'), keywords: 'brand kit palette font style tone', disabled: workspace !== 'normal', run: () => { setBrandKitOpen(true) } },
@@ -5207,6 +5311,12 @@ export function ImageGenPanel(props: {
                   onClick={() => { setMatrixOpen(true) }}>
                   {tt('matrix.open')}
                 </button>
+                <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-batch-import=""
+                  disabled={submitting || batchBusy}
+                  title={tt('batch.openHint')}
+                  onClick={() => { setBatchOpen(true) }}>
+                  {tt('batch.open')}
+                </button>
                 <button type="button" className={`${css.enhanceButton} ${css.promptMatrixButton}`} data-compliance-check=""
                   title={tt('compliance.hint')}
                   onClick={() => { setComplianceOpen(true) }}>
@@ -6209,6 +6319,14 @@ export function ImageGenPanel(props: {
           busy={matrixBusy}
           onClose={() => { setMatrixOpen(false) }}
           onGenerate={prompts => { void submitPromptMatrix(prompts) }}
+        />
+      ) : null}
+      {active && batchOpen ? (
+        <BatchImportDialog
+          open={batchOpen}
+          busy={batchBusy}
+          onClose={() => { setBatchOpen(false) }}
+          onGenerate={rows => { void submitBatchRows(rows) }}
         />
       ) : null}
       {active && promptDiceOpen ? (
