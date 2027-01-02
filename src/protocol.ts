@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.79.0'
+export const PLUGIN_VERSION = '1.80.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -609,6 +609,8 @@ export const GALLERY_API = {
   remove: '/api/dsh-imagegen/gallery/remove',
   clear: '/api/dsh-imagegen/gallery/clear',
   tags: '/api/dsh-imagegen/gallery/tags',
+  /** Persist OCR text recognized from one gallery image so the gallery search can find it. */
+  ocr: '/api/dsh-imagegen/gallery/ocr',
   /** Toggle whether one gallery entry is visible in the invited guest portal. */
   visibility: '/api/dsh-imagegen/gallery/visibility',
   folders: '/api/dsh-imagegen/gallery/folders',
@@ -632,6 +634,9 @@ export interface GalleryOrganizeResult {
 }
 
 export const GALLERY_FOLDER_NAME_LIMIT = 80
+
+/** Longest OCR text retained on one gallery entry. */
+export const GALLERY_OCR_TEXT_LIMIT = 4000
 
 export interface GalleryFolder {
   id: string
@@ -1993,6 +1998,8 @@ export interface HistoryEntry extends EcommerceTaskMeta, IterationMeta {
   refName?: string
   /** User-managed gallery labels (unused by history entries). */
   tags?: string[]
+  /** Text recognized from the image by AI inspection (OCR), searchable in the gallery. */
+  ocrText?: string
   /** Gallery folder membership. Older and unfiled assets have no folder id. */
   folderId?: string
   /** Whether invited guest devices may see this gallery entry. Absent means visible. */
@@ -2029,6 +2036,8 @@ export interface HistoryEntryInput extends EcommerceTaskMeta, IterationMeta {
   n: number
   images: GeneratedImage[]
   refName?: string
+  /** Text recognized from the image by AI inspection (OCR), searchable in the gallery. */
+  ocrText?: string
   /** Channel id snapshot, tallied by the usage endpoint. */
   channelId?: string
   /** Channel display name snapshot (survives channel deletion). */

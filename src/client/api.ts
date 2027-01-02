@@ -571,6 +571,12 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; entries: HistoryEntry[] }>(response)).entries
   }
 
+  /** Save (or clear) OCR text on a gallery entry so the gallery search can match it. */
+  async gallerySetOcr(id: string, text: string): Promise<HistoryEntry[]> {
+    const response = await fetch(GALLERY_API.ocr, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) })
+    return (await readEnvelope<{ ok: true; entries: HistoryEntry[] }>(response)).entries
+  }
+
   async gallerySetVisibility(id: string, visible: boolean): Promise<HistoryEntry[]> {
     const response = await fetch(GALLERY_API.visibility, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, visible }) })
     return (await readEnvelope<{ ok: true; entries: HistoryEntry[] }>(response)).entries
