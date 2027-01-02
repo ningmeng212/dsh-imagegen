@@ -118,6 +118,8 @@ import { ConversationSessionPicker } from './ConversationSessionPicker.tsx'
 import { Select } from './Select.tsx'
 import { HistoryStatsDialog, ImageShareDialog } from './HistoryStatsDialog.tsx'
 import { ImageInspectDialog, type ImageInspectTarget } from './ImageInspectDialog.tsx'
+import { QuickEditDialog } from './QuickEditDialog.tsx'
+import type { QuickEditTarget } from './quick-edit.ts'
 import { UsageCostDialog } from './UsageCostDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { ImageMetadataDialog } from './ImageMetadataDialog.tsx'
@@ -1173,6 +1175,7 @@ export function ImageGenPanel(props: {
           { id: 'conversation', label: tt('conversation.add'), onSelect: () => { addImageToConversation(image, 0) } },
           { id: 'reverse', label: tt('prompt.reverse.action'), onSelect: () => { openReversePrompt(image) } },
           { id: 'inspect', label: tt('inspect.menu'), onSelect: () => { setImageMenu(null); setInspectTarget({ dataUrl: srcOf(image), prompt: galleryViewingId === null ? (request?.prompt ?? '') : '', ...(galleryViewingId === null ? {} : { galleryId: galleryViewingId }) }) } },
+          { id: 'quick-edit', label: tt('quickEdit.action'), onSelect: () => { setImageMenu(null); setQuickEditTarget({ dataUrl: srcOf(image), ...(request?.prompt ? { label: request.prompt.slice(0, 80) } : {}) }) } },
           { id: 'image-bed', label: tt('imageBed.publishMenu'), onSelect: () => { void publishImageToBed(image, request) } },
         ],
         [
@@ -1515,6 +1518,7 @@ export function ImageGenPanel(props: {
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
   const [inspectTarget, setInspectTarget] = useState<ImageInspectTarget | null>(null)
+  const [quickEditTarget, setQuickEditTarget] = useState<QuickEditTarget | null>(null)
   /** #38: the retained record of upstream attempts, opened from the task tray. */
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [comparison, setComparison] = useState<ComparisonSession | null>(null)
@@ -5751,6 +5755,16 @@ export function ImageGenPanel(props: {
                           <button
                             type="button"
                             className={css.galleryCardAction}
+                            data-gallery-quick-edit=""
+                            title={tt('quickEdit.menuHint')}
+                            onClick={(event) => { event.stopPropagation(); setQuickEditTarget({ dataUrl: image.url, ...(entry.prompt ? { label: entry.prompt.slice(0, 80) } : {}) }) }}
+                          >
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 0 1 8.5-3.5L13 6M13 8a5 5 0 0 1-8.5 3.5L3 10" /><path d="M13 3v3h-3M3 13v-3h3" /></svg>
+                            {tt('quickEdit.action')}
+                          </button>
+                          <button
+                            type="button"
+                            className={css.galleryCardAction}
                             data-gallery-guest-visibility=""
                             data-guest-hidden={entry.guestVisible === false ? '' : undefined}
                             disabled={galleryAdding}
@@ -6264,6 +6278,7 @@ export function ImageGenPanel(props: {
                     {tt('gallery.add')}
                   </button>
                   <button type="button" className={css.lightboxEdit} data-reverse-prompt="" onClick={() => { openReversePrompt(previewImage, preview.index) }}>{tt('prompt.reverse.action')}</button>
+                  <button type="button" className={css.lightboxEdit} data-quick-edit="" title={tt('quickEdit.menuHint')} onClick={() => { setQuickEditTarget({ dataUrl: srcOf(previewImage), ...(previewProvenance?.prompt ? { label: previewProvenance.prompt.slice(0, 80) } : {}) }) }}>{tt('quickEdit.action')}</button>
                   <button type="button" className={css.lightboxEdit} onClick={addPreviewToEdit}>
                     {tt('preview.addToEdit')}
                   </button>
@@ -6345,6 +6360,7 @@ export function ImageGenPanel(props: {
       {active && inspectTarget !== null ? (
         <ImageInspectDialog api={api} target={inspectTarget} onClose={() => { setInspectTarget(null) }} />
       ) : null}
+      {quickEditTarget !== null ? <QuickEditDialog target={quickEditTarget} onClose={() => { setQuickEditTarget(null) }} onSave={async (image) => { await addToGallery(image) }} /> : null}
       {active && promptDiceOpen ? (
         <PromptDiceDialog
           prompt={prompt}

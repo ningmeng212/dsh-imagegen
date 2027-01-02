@@ -29,6 +29,7 @@ import { useImageGenLanguageTick } from './use-language.ts'
 import { OPEN_IMAGE_GEN_CONFIG_EVENT, takeImageGenConfigSection } from './config-entry.tsx'
 import { Select, type SelectOption } from './Select.tsx'
 import { StorageUsagePanel } from './StorageUsagePanel.tsx'
+import { ChannelHealthPanel } from './ChannelHealthPanel.tsx'
 import { LegacyImportPanel } from './LegacyImportPanel.tsx'
 import { ImageBedPanel } from './ImageBedPanel.tsx'
 import { AuditLogPanel } from './AuditLogPanel.tsx'
@@ -1014,6 +1015,7 @@ export function ImageGenSettingsSurface(props: ImageGenSettingsSurfaceProps & { 
           <button type="button" className={css.channelAdd} disabled={disabled} onClick={() => { addCustomChannel(channels, props.channels, setEditingId) }}>+ {t('channels.addCustom')}</button>
         </div>
         </div>
+        <ChannelHealthPanel api={storageUsageApi} channels={channels.map(channel => ({ id: channel.id, name: channel.name || t('channels.untitled') }))} />
         {/* A gateway that returns a large result over a slow link outlived the
             old fixed 60 s budget; only the user knows how slow their line is. */}
         <ValueField

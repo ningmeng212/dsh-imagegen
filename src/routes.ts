@@ -75,7 +75,7 @@ import { API_GATEWAY_API, AUDIT_API } from './protocol.ts'
 import { PLUGIN_VERSION } from './protocol.ts'
 import { handleMcpRequest } from './mcp-server.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, INSPECT_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, INSPECT_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 import { isImageInspectMode, type ImageInspectMode, type ImageInspectResult } from './image-inspector.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
@@ -2178,6 +2178,20 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           writeJson(res, 200, { ok: true, result })
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'inspect-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // --------------------------------------------- channel health
+    {
+      kind: 'exact',
+      path: CHANNEL_HEALTH_API,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        try {
+          const channelIds = channelViewOf().channels.map(channel => channel.id)
+          writeJson(res, 200, { ok: true, channels: runtime.health.snapshot(channelIds) })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'channel-health-failed', message: messageOf(error) })
         }
       },
     },

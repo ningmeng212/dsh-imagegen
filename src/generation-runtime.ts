@@ -17,6 +17,7 @@ import { imageDimensions } from './image-dimensions.ts'
 import { vendorOf, type SubscriptionManager, type SubscriptionReferenceImage } from './subscription/manager.ts'
 import { appendHistory, findCachedGeneration } from './history-store.ts'
 import { ApiKeyPool, parseApiKeys } from './api-key-pool.ts'
+import { ChannelHealthStore } from './channel-health.ts'
 import { GenerationTaskQueue, MAX_TERMINAL_RESULT_BYTES, type GenerationTaskPersistence } from './task-queue.ts'
 import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, PromptVersionInput, SubscriptionProvider } from './protocol.ts'
 
@@ -51,6 +52,8 @@ export class ImageGenerationRuntime {
   readonly queue: GenerationTaskQueue
   /** In-memory key rotation/cooldown state shared by every task on this host. */
   readonly keyPool = new ApiKeyPool()
+  /** In-memory per-channel latency/success stats for the settings panel. */
+  readonly health = new ChannelHealthStore()
 
   constructor(
     private readonly resolve: () => ChannelsView,
@@ -109,9 +112,23 @@ export class ImageGenerationRuntime {
       }
     }
     if (generated === undefined) {
-      generated = channel.auth === 'subscription' && channel.subscription !== undefined
-        ? { images: await this.generateSubscription(channel.subscription, request, signal) }
-        : await this.generateWithKeyPool(channel, request, view, signal)
+      const generationStarted = performance.now()
+      try {
+        generated = channel.auth === 'subscription' && channel.subscription !== undefined
+          ? { images: await this.generateSubscription(channel.subscription, request, signal) }
+          : await this.generateWithKeyPool(channel, request, view, signal)
+        this.health.record(channel.id, { ok: true, durationMs: performance.now() - generationStarted, at: Date.now() })
+      } catch (error) {
+        if (signal?.aborted !== true) {
+          this.health.record(channel.id, {
+            ok: false,
+            durationMs: performance.now() - generationStarted,
+            at: Date.now(),
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        throw error
+      }
     }
     const durationMs = cachedFrom === undefined ? Math.max(0, Math.round(performance.now() - started)) : 0
     const result: GenerateResult = {
