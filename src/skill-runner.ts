@@ -60,6 +60,7 @@ import { runDeckPipeline, type DeckPipelineResult } from './ppt-deck-pipeline.ts
 import { acceptDeck, inspectDeck, type DeckRejection } from './ppt-deck-check.ts'
 import { parseModelTags } from './gallery-tags.ts'
 import { inspectSystemPrompt, inspectUserPrompt, parseInspectAnswer, type ImageInspectMode, type ImageInspectResult } from './image-inspector.ts'
+import { parsePrivacyDetectAnswer, privacyDetectSystemPrompt, privacyDetectUserPrompt, type PrivacyDetectResult } from './privacy-detect.ts'
 
 // ---------------------------------------------------------------- contracts
 
@@ -1163,6 +1164,32 @@ export class SkillRunner {
     const text = answer.trim()
     if (text === '') throw new Error(language.startsWith('zh') || language === '' ? '模型没有返回检查结果' : 'the model returned no inspection result')
     return parseInspectAnswer(text)
+  }
+
+  /** Detect privacy regions (faces, ID cards, plates, sensitive text) in one image. */
+  async detectPrivacy(request: {
+    images: ReverseImage[]
+    hint?: string
+    language?: string
+  }): Promise<PrivacyDetectResult> {
+    const t = this.translate(request.language)
+    const chat = this.backend.chat
+    if (chat === undefined) throw new Error(t('canvas.skills.noChat'))
+    if (this.options.chatReady?.() === false) throw new Error(t('prompt.reverse.needModel'))
+    if (request.images.length === 0) throw new Error(t('canvas.skills.needImage'))
+    const language = request.language ?? currentSkillLanguage()
+    const images = request.images.slice(0, MAX_VISION_IMAGES).map(image => ({ mime: baseMime(image.mime), data: image.data }))
+    for (const image of images) {
+      if (!image.mime.startsWith('image/')) throw new Error(t('canvas.skills.needImage'))
+    }
+    const parts: SkillChatPart[] = [{ type: 'text', text: privacyDetectUserPrompt(language, request.hint) }]
+    for (const image of images) {
+      parts.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data.toString('base64')}` } })
+    }
+    const answer = await chat.complete({ system: privacyDetectSystemPrompt(language), content: parts, temperature: 0.1 })
+    const text = answer.trim()
+    if (text === '') throw new Error(language.startsWith('zh') || language === '' ? '模型没有返回识别结果' : 'the model returned no detection result')
+    return parsePrivacyDetectAnswer(text)
   }
 
   private async runBuiltinPolish(

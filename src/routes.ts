@@ -75,8 +75,9 @@ import { API_GATEWAY_API, AUDIT_API } from './protocol.ts'
 import { PLUGIN_VERSION } from './protocol.ts'
 import { handleMcpRequest } from './mcp-server.ts'
 import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
-import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, INSPECT_API, LEGACY_IMPORT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
+import { AGENT_IMAGE_API, BACKUP_API, CANVAS_API, CANVAS_SKILL_API, CHANNEL_HEALTH_API, CLIENT_BOOT_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DATA_FOLDER_FILE_API, DATA_FOLDER_LIST_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, DOWNLOAD_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, IMAGE_MODEL_API, INSPECT_API, LEGACY_IMPORT_API, PRIVACY_DETECT_API, PRESETS_API, PROMPT_ENHANCE_API, PROMPT_HISTORY_API, RECIPE_API, REMOTE_INVITE_API, REVERSE_PROMPT_API, SETTINGS_API, STORAGE_API, STORAGE_AUDIT_API, STORAGE_CLEAN_API, STORAGE_USAGE_API, SUBSCRIPTION_API, SUBSCRIPTION_PROVIDERS, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, TRASH_API, UPDATE_API, USAGE_API, isChannelProtocolPreference, isTemplateSourceId, type PptRunRequest, type PptRuntimeStatus, type ReversePromptRequest, type ReversePromptResult, type BackupScope, type CanvasAssetRef, type CanvasDocument, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type GeneratedImage, type GenerateRequest, type HistoryCategory, type HistoryEntry, type HistoryEntryInput, type ModelMapping, type PresetProviderView, type PromptVersion, type PromptVersionInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample } from './protocol.ts'
 import { isImageInspectMode, type ImageInspectMode, type ImageInspectResult } from './image-inspector.ts'
+import type { PrivacyDetectResult } from './privacy-detect.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -262,6 +263,7 @@ export interface ImageGenRoutesDeps {
     tagImages?: (request: { images: Array<{ mime: string; data: Buffer }>; language?: string }) => Promise<string[]>
     /** Score image quality, list issues and extract OCR text (vision model). */
     inspectImage?: (request: { images: Array<{ mime: string; data: Buffer }>; prompt?: string; mode?: ImageInspectMode; language?: string }) => Promise<ImageInspectResult>
+    detectPrivacy?: (request: { images: Array<{ mime: string; data: Buffer }>; hint?: string; language?: string }) => Promise<PrivacyDetectResult>
     task: (id: string) => CanvasSkillTask | undefined
     tasksOfCanvas: (canvasId: string) => CanvasSkillTask[]
     cancel: (id: string) => Promise<boolean>
@@ -2199,6 +2201,70 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }
       },
     },
+    // --------------------------------------------- AI privacy detection (auto redact)
+    {
+      kind: 'exact',
+      path: PRIVACY_DETECT_API,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const detectPrivacy = deps.skills?.detectPrivacy
+        if (detectPrivacy === undefined) {
+          writeJson(res, 200, { ok: false, code: 'privacy-unavailable', message: '当前宿主没有可用的视觉模型' })
+          return
+        }
+        const language = typeof body?.language === 'string' ? body.language : undefined
+        const hint = typeof body?.hint === 'string' ? body.hint : undefined
+        let mime = ''
+        let data: Buffer | undefined
+        const galleryId = typeof body?.galleryId === 'string' ? body.galleryId : ''
+        if (galleryId !== '') {
+          try {
+            const entries = await gallery.list()
+            const entry = entries.find(item => item.id === galleryId)
+            const image = entry?.images[0]
+            if (image === undefined) {
+              writeJson(res, 200, { ok: false, code: 'not-found', message: '图库条目不存在或没有图片' })
+              return
+            }
+            const file = image.url.split('/').pop() ?? ''
+            const found = file === '' ? undefined : await gallery.readImage(decodeURIComponent(file))
+            if (found === undefined) {
+              writeJson(res, 200, { ok: false, code: 'not-found', message: '无法读取图库图片' })
+              return
+            }
+            mime = found.mime
+            data = found.data
+          } catch (error) {
+            writeJson(res, 200, { ok: false, code: 'gallery-failed', message: messageOf(error) })
+            return
+          }
+        } else {
+          const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : ''
+          const match = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/iu.exec(dataUrl)
+          if (match === null) {
+            writeJson(res, 200, { ok: false, code: 'bad-request', message: '请提供 dataUrl 或 galleryId' })
+            return
+          }
+          mime = match[1]!.toLowerCase()
+          data = Buffer.from(match[2]!, 'base64')
+          if (data.length > 12 * 1024 * 1024) {
+            writeJson(res, 200, { ok: false, code: 'bad-request', message: '图片超过 12MB，无法检测' })
+            return
+          }
+        }
+        try {
+          const result = await detectPrivacy({
+            images: [{ mime, data: data! }],
+            ...(hint === undefined ? {} : { hint }),
+            ...(language === undefined ? {} : { language }),
+          })
+          writeJson(res, 200, { ok: true, result })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'privacy-failed', message: messageOf(error) })
+        }
+      },
+    },
     // --------------------------------------------- channel health
     {
       kind: 'exact',
@@ -2443,6 +2509,9 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
               ...(typeof body?.name === 'string' ? { name: body.name } : {}),
               ...(typeof body?.color === 'string' ? { color: body.color } : {}),
               ...(body?.viewport !== undefined && typeof body.viewport === 'object' ? { viewport: body.viewport as CanvasDocument['viewport'] } : {}),
+              ...(body?.cursor === null || (body?.cursor !== undefined && typeof body.cursor === 'object' && 'x' in body.cursor && 'y' in body.cursor && Number.isFinite(Number(body.cursor.x)) && Number.isFinite(Number(body.cursor.y)))
+                ? { cursor: body.cursor === null ? null : { x: Number((body.cursor as { x: unknown }).x), y: Number((body.cursor as { y: unknown }).y) } }
+                : {}),
             })
           }
         }

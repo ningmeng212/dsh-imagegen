@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shared by the host updater and the client UI. */
-export const PLUGIN_VERSION = '1.83.0'
+export const PLUGIN_VERSION = '1.84.0'
 
 /** Same-origin route family, with profile-controlled host-authenticated remote access. */
 export const SETTINGS_API = {
@@ -623,6 +623,9 @@ export const GALLERY_API = {
 
 /** AI image inspection (QA score, issues, OCR text) over the configured vision model. */
 export const INSPECT_API = '/api/dsh-imagegen/image/inspect' as const
+
+/** AI privacy-region detection (faces, ID cards, plates, sensitive text) for redaction. */
+export const PRIVACY_DETECT_API = '/api/dsh-imagegen/image/privacy-detect' as const
 
 /** In-memory per-channel success/latency stats for the settings health panel. */
 export const CHANNEL_HEALTH_API = '/api/dsh-imagegen/channel-health' as const
@@ -1634,6 +1637,12 @@ export interface CanvasPresencePayload {
   color?: string
 }
 
+/** World-space pointer position of a collaborator on the shared canvas. */
+export interface CanvasCursor {
+  x: number
+  y: number
+}
+
 /** Lightweight presence heartbeat sent while a canvas is open. */
 export interface CanvasPeerPresencePayload {
   clientId: string
@@ -1642,6 +1651,8 @@ export interface CanvasPeerPresencePayload {
   name?: string
   color?: string
   viewport?: CanvasViewport
+  /** Latest world-space pointer position; null clears the remote cursor. */
+  cursor?: CanvasCursor | null
 }
 
 /** One active collaborator seen on a canvas, as reported to other browsers. */
@@ -1652,6 +1663,7 @@ export interface CanvasPresencePeer {
   documentId: string
   selectedIds: string[]
   viewport?: CanvasViewport
+  cursor?: CanvasCursor
   updatedAt: number
 }
 

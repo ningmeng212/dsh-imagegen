@@ -4,6 +4,7 @@ import { tt } from './helpers.ts'
 import { loadRaster, canvasToDataUrl } from './image-ops.ts'
 import { applyRedaction, normalizeRedactRect, REDACT_STYLES, type RedactRegion, type RedactStyle } from './redact-edit.ts'
 import type { QuickEditTarget } from './quick-edit.ts'
+import type { ImageGenApi } from './api.ts'
 import type { GeneratedImage } from '../protocol.ts'
 import { downloadImage, saveImageToAlbum } from './result-board.ts'
 import css from './redact-dialog.module.css'
@@ -19,8 +20,9 @@ function draftRectangle(draft: DraftBox): RedactRegion | null {
   return normalizeRedactRect(draft.x0, draft.y0, draft.x1, draft.y1)
 }
 
-export function RedactDialog({ target, onClose, onSave }: {
+export function RedactDialog({ target, api, onClose, onSave }: {
   target: QuickEditTarget
+  api?: ImageGenApi
   onClose: () => void
   onSave?: (image: GeneratedImage) => void | Promise<void>
 }): React.JSX.Element {
@@ -35,6 +37,8 @@ export function RedactDialog({ target, onClose, onSave }: {
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [autoNote, setAutoNote] = useState('')
+  const [detecting, setDetecting] = useState(false)
   const runId = useRef(0)
 
   useEffect(() => {
@@ -53,6 +57,7 @@ export function RedactDialog({ target, onClose, onSave }: {
     setDraft(null)
     draftRef.current = null
     setError('')
+    setAutoNote('')
     loadRaster(target.dataUrl, 2048).then((canvas) => {
       if (!cancelled) setSource(canvas)
     }).catch((caught) => {
@@ -137,6 +142,25 @@ export function RedactDialog({ target, onClose, onSave }: {
     }).finally(() => { setSaving(false) })
   }
 
+  const detectAuto = (): void => {
+    if (api === undefined || source === null || detecting) return
+    setDetecting(true)
+    setError('')
+    setAutoNote('')
+    const dataUrl = canvasToDataUrl(source)
+    api.detectPrivacy({ dataUrl }).then((result) => {
+      const found = result.regions.map(region => ({ x: region.x, y: region.y, width: region.width, height: region.height }))
+      if (found.length === 0) {
+        setAutoNote(tt('redact.autoNone'))
+        return
+      }
+      setRegions(list => [...list, ...found])
+      setAutoNote(tt('redact.autoFound', { count: found.length }))
+    }).catch((caught) => {
+      setError(tt('redact.autoFailed', { error: caught instanceof Error ? caught.message : String(caught) }))
+    }).finally(() => { setDetecting(false) })
+  }
+
   const draftRect = draft === null ? null : draftRectangle(draft)
 
   return createPortal(
@@ -184,8 +208,13 @@ export function RedactDialog({ target, onClose, onSave }: {
               onClick={() => { setRegions(list => list.slice(0, -1)) }}>{tt('redact.undo')}</button>
             <button type="button" data-redact-clear="" disabled={regions.length === 0}
               onClick={() => { setRegions([]) }}>{tt('redact.clear')}</button>
+            {api !== undefined ? (
+              <button type="button" data-redact-auto="" disabled={source === null || detecting}
+                onClick={detectAuto}>{detecting ? tt('redact.autoBusy') : tt('redact.auto')}</button>
+            ) : null}
             <span className={css.count}>{tt('redact.count', { n: regions.length })}</span>
           </div>
+          {autoNote !== '' ? <p className={css.hint} data-redact-note="">{autoNote}</p> : null}
         </div>
         <footer className={css.footer}>
           <button type="button" disabled={preview === ''} onClick={() => { const image = editedImage(); if (image !== null) downloadImage(image, 'dsh-image-redact') }}>{tt('download')}</button>
