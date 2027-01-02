@@ -1382,6 +1382,8 @@ export function ImageGenPanel(props: {
   const [selectedGalleryIds, setSelectedGalleryIds] = useState<Set<string>>(new Set())
   const [gallerySelecting, setGallerySelecting] = useState(false)
   const [galleryOrganizing, setGalleryOrganizing] = useState(false)
+  const [galleryOcrBusy, setGalleryOcrBusy] = useState(false)
+  const [galleryOcrProgress, setGalleryOcrProgress] = useState<{ done: number; total: number } | null>(null)
   const [gallerySimilarTarget, setGallerySimilarTarget] = useState<string | null>(null)
   const [gallerySimilarOrder, setGallerySimilarOrder] = useState<string[] | null>(null)
   const [gallerySimilarBusy, setGallerySimilarBusy] = useState(false)
@@ -3895,6 +3897,39 @@ export function ImageGenPanel(props: {
     } finally { setGalleryOrganizing(false) }
   }
 
+  const recognizeGalleryOcr = async (ids: string[] = [...selectedGalleryIds]): Promise<void> => {
+    if (galleryOcrBusy || galleryAdding || galleryOrganizing || ids.length === 0) return
+    setGalleryOcrBusy(true)
+    setGalleryOcrProgress({ done: 0, total: ids.length })
+    let saved = 0
+    let failed = 0
+    let firstFailure = ''
+    try {
+      for (let index = 0; index < ids.length; index += 1) {
+        const id = ids[index]
+        try {
+          const result = await api.inspectImage({ galleryId: id, mode: 'ocr' })
+          const entries = await api.gallerySetOcr(id, result.ocrText)
+          setGallery(entries)
+          saved += 1
+        } catch (caught) {
+          failed += 1
+          if (firstFailure === '') firstFailure = errorMessage(caught)
+        }
+        setGalleryOcrProgress({ done: index + 1, total: ids.length })
+      }
+      if (failed > 0) {
+        if (saved === 0) setError(tt('gallery.ocrFailedWith', { error: firstFailure }))
+        else showGalleryMessage(tt('gallery.ocrPartial', { count: saved, failed }))
+      } else {
+        showGalleryMessage(tt('gallery.ocrDone', { count: saved }))
+      }
+    } finally {
+      setGalleryOcrBusy(false)
+      setGalleryOcrProgress(null)
+    }
+  }
+
   const clearGallerySimilar = (): void => {
     setGallerySimilarTarget(null)
     setGallerySimilarOrder(null)
@@ -5673,7 +5708,8 @@ export function ImageGenPanel(props: {
                   <strong>{tt('gallery.selected', { count: selectedGalleryIds.size })}</strong>
                   <input className={css.galleryTagInput} value={galleryTagInput} onChange={event => { setGalleryTagInput(event.target.value) }} placeholder={tt('gallery.tagsPlaceholder')} aria-label={tt('gallery.tagsPlaceholder')} />
                   <button type="button" className={css.galleryBulkButton} disabled={galleryAdding || galleryTagInput.trim() === ''} onClick={() => { void applyGalleryTags() }}>{tt('gallery.tagsApply')}</button>
-                  <button type="button" className={css.galleryBulkButton} data-gallery-ai-organize="" disabled={galleryAdding || galleryOrganizing} onClick={() => { void organizeGalleryWithAI() }}>{galleryOrganizing ? tt('gallery.aiOrganizing') : tt('gallery.aiOrganize')}</button>
+                  <button type="button" className={css.galleryBulkButton} data-gallery-ai-organize="" disabled={galleryAdding || galleryOrganizing || galleryOcrBusy} onClick={() => { void organizeGalleryWithAI() }}>{galleryOrganizing ? tt('gallery.aiOrganizing') : tt('gallery.aiOrganize')}</button>
+                  <button type="button" className={css.galleryBulkButton} data-gallery-ocr="" disabled={galleryAdding || galleryOcrBusy || galleryOrganizing} title={tt('gallery.ocrHint')} onClick={() => { void recognizeGalleryOcr() }}>{galleryOcrBusy ? tt('gallery.ocrRunning', { done: galleryOcrProgress?.done ?? 0, total: galleryOcrProgress?.total ?? selectedGalleryIds.size }) : tt('gallery.ocrSelected')}</button>
                   <button type="button" className={css.galleryBulkButton} data-gallery-compare="" disabled={galleryAdding || selectedGalleryIds.size < 2} title={tt('gallery.compareHint')}
                     onClick={() => { const pair = galleryComparePair(selectedGalleryIds); if (pair !== undefined) setGalleryCompareIds(pair) }}>
                     {tt('gallery.compare')}

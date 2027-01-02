@@ -79,6 +79,29 @@ export function estimateCost(rows: readonly ModelUsageRow[], prices: ModelPrices
   return { total, costs, unpriced }
 }
 
+/** CSV export of one period's usage rows; unpriced models leave price and cost blank. */
+export function usageCsv(
+  rows: readonly ModelUsageRow[],
+  prices: ModelPrices,
+  period: string,
+  currency: CostCurrency,
+): string {
+  const cell = (value: string | number): string => {
+    const text = String(value)
+    return /[",\r\n]/u.test(text) ? `"${text.replace(/"/gu, '""')}"` : text
+  }
+  const lines = ['period,model,runs,images,unit_price,estimated_cost,currency']
+  for (const row of rows) {
+    const price = prices[row.model]
+    const priced = price !== undefined && Number.isFinite(price) && price >= 0
+    lines.push([
+      cell(period), cell(row.model), cell(row.runs), cell(row.images),
+      priced ? cell(price) : '', priced ? cell((price * row.images).toFixed(2)) : '', cell(currency),
+    ].join(','))
+  }
+  return `${lines.join('\r\n')}\r\n`
+}
+
 /** Parse a price field; blank clears the price. */
 export function parsePriceInput(raw: string): number | undefined {
   const trimmed = raw.trim()
