@@ -59,6 +59,7 @@ import { PYTHON_UTF8_ENV, runCommand } from './skill-config.ts'
 import { runDeckPipeline, type DeckPipelineResult } from './ppt-deck-pipeline.ts'
 import { acceptDeck, inspectDeck, type DeckRejection } from './ppt-deck-check.ts'
 import { parseModelTags } from './gallery-tags.ts'
+import { inspectSystemPrompt, inspectUserPrompt, parseInspectAnswer, type ImageInspectMode, type ImageInspectResult } from './image-inspector.ts'
 
 // ---------------------------------------------------------------- contracts
 
@@ -1133,6 +1134,35 @@ export class SkillRunner {
     const tags = parseModelTags(answer)
     if (tags.length === 0) throw new Error(english ? 'the model returned no tags' : '模型没有返回标签')
     return tags
+  }
+
+  /** Score image quality, list issues and extract OCR text with the vision model. */
+  async inspectImage(request: {
+    images: ReverseImage[]
+    prompt?: string
+    mode?: ImageInspectMode
+    language?: string
+  }): Promise<ImageInspectResult> {
+    const t = this.translate(request.language)
+    const chat = this.backend.chat
+    if (chat === undefined) throw new Error(t('canvas.skills.noChat'))
+    if (this.options.chatReady?.() === false) throw new Error(t('prompt.reverse.needModel'))
+    if (request.images.length === 0) throw new Error(t('canvas.skills.needImage'))
+    if (request.images.length > MAX_VISION_IMAGES) throw new Error(t('canvas.skills.tooManyImages', { count: MAX_VISION_IMAGES }))
+    const language = request.language ?? currentSkillLanguage()
+    const mode = request.mode ?? 'both'
+    const images = request.images.map(image => ({ mime: baseMime(image.mime), data: image.data }))
+    for (const image of images) {
+      if (!image.mime.startsWith('image/')) throw new Error(t('canvas.skills.needImage'))
+    }
+    const parts: SkillChatPart[] = [{ type: 'text', text: inspectUserPrompt(language, mode, request.prompt) }]
+    for (const image of images) {
+      parts.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data.toString('base64')}` } })
+    }
+    const answer = await chat.complete({ system: inspectSystemPrompt(language, mode), content: parts, temperature: 0.2 })
+    const text = answer.trim()
+    if (text === '') throw new Error(language.startsWith('zh') || language === '' ? '模型没有返回检查结果' : 'the model returned no inspection result')
+    return parseInspectAnswer(text)
   }
 
   private async runBuiltinPolish(
